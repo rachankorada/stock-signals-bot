@@ -8,9 +8,10 @@
 Stocks in play is OFF unless the environment sets INPLAY=on (since 2026-11-20 the bot follows the
 site's signals only); leftover stocks-in-play shares are still closed either way.
 
-Day trading, from 2026-11-27: no new signal trades in the last 90 minutes (45 on half days), and
-every trade is closed five minutes before the bell (a second pass at two minutes catches stragglers).
-Anything an earlier day left open is closed at the next open. The run can be cut in two
+From 2026-12-01 signal trades are held, overnight if need be, until their stop or target fills (both
+are good-till-cancelled orders at the broker); the site's 4-hour expiry and the bell no longer close
+them. No new signal trades in the last 90 minutes (45 on half days). Stocks-in-play trades are still
+closed five minutes before the bell, and any it left from an earlier day at the next open. The run can be cut in two
 (`--until 12:30`, then a second run for the afternoon); open signals are kept
 in a small database file that the second run picks up.
 
@@ -46,7 +47,7 @@ LAST_ENTRY_MIN_SHORT = 45 # the same on half days (13:00 close)
 class Problems(logging.Handler):
     """Counts errors (and the warnings listed in ALERT_ON) so the run can end with a failure code, which
     makes the workflow open an alert issue."""
-    ALERT_ON = ("still holding after the close", "second pass", "close-out failed")
+    ALERT_ON = ("held without a stop", "close-out failed")
 
     def __init__(self):
         super().__init__(logging.WARNING)
@@ -98,14 +99,13 @@ def run(until: str = None):
     halted = False
     log.info("paper account equity $%.2f; session %s to %s ET", equity, f"{opens:%H:%M}", f"{closes:%H:%M}")
 
-    # Nothing is held overnight: exit anything a failed close-out (or an older version of the bot) left
-    # behind; exits sent before the open fill at the open
+    # Stocks in play never holds overnight: exit anything it left behind (fills at the open). Signal
+    # trades from earlier days stay open with their stops and targets.
     guarded("stocks-in-play leftovers", inplay_bot.close_leftovers, trading, today)
-    guarded("earlier signal trades", signal_bot.end_of_day, trading, today, 10, False)
+    guarded("overnight signal trades", signal_bot.check_protected, trading)
     # No new signal trades in the last stretch of the session: too little time to reach the target
     last_entry = closes - timedelta(minutes=LAST_ENTRY_MIN if closes - opens >= timedelta(hours=6) else LAST_ENTRY_MIN_SHORT)
-    log.info("new signal trades until %s ET; everything closed by %s ET", f"{last_entry:%H:%M}",
-             f"{closes - timedelta(minutes=5):%H:%M}")
+    log.info("new signal trades until %s ET; signal trades run until their stop or target", f"{last_entry:%H:%M}")
 
     # Stocks in play: the baseline must be ready before 09:35
     scan_at = opens + timedelta(minutes=5)
@@ -140,9 +140,6 @@ def run(until: str = None):
         time.sleep(max((boundary - now()).total_seconds() + 2, 0))
         if boundary <= opens:
             continue
-        if not done.get("earlier"):   # once the market is open, retry any earlier-day exit the pre-market pass missed
-            done["earlier"] = True
-            guarded("earlier signal trades", signal_bot.end_of_day, trading, today, 10, False)
 
         # 09:35: stocks in play goes first, its orders are the time-critical ones
         if not done["scan"] and boundary >= scan_at:
@@ -193,13 +190,9 @@ def run(until: str = None):
         if not done["flatten"] and boundary >= closes - timedelta(minutes=5):
             done["flatten"] = True
             guarded("stocks-in-play close-out", inplay_bot.flatten, trading, inplay_bot.plan_from_orders(trading, today), today)
-            n = guarded("signal end of day", signal_bot.end_of_day, trading, today)
-            log.info("end of day: %s signal trades closed out", n or 0)
-        if not done.get("recheck") and boundary >= closes - timedelta(minutes=2):
-            done["recheck"] = True   # second pass, while the market is still open, for anything the first missed
-            n = guarded("signal end of day (second pass)", signal_bot.end_of_day, trading, today)
-            if n:
-                log.warning("end of day, second pass: %d signal trades still open were closed out", n)
+            n = guarded("signal entries still waiting", signal_bot.cancel_waiting_entries, trading, today)
+            log.info("end of day: %s waiting signal entries cancelled; filled signal trades stay open until "
+                     "their stop or target", n or 0)
         if boundary >= closes:
             break
         if stop_at is not None and boundary >= stop_at:
@@ -207,9 +200,7 @@ def run(until: str = None):
             return
 
     time.sleep(45)
-    left = guarded("positions check", lambda: [p.symbol for p in trading.get_all_positions()])
-    if left:
-        log.warning("still holding after the close: %s (their stops and targets stay on; closed at the next open)", left)
+    guarded("overnight signal trades", signal_bot.check_protected, trading)
     if INPLAY_ON:
         guarded("stocks-in-play results", inplay_bot.record, trading, inplay_bot.plan_from_orders(trading, today), today)
     posted = db.query("SELECT COUNT(*) AS n, AVG(result_r) AS r FROM signals WHERE result_r IS NOT NULL")[0]

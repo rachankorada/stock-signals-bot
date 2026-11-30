@@ -72,8 +72,9 @@ COST_BPS = 0.5
 MAX_LIVE_SYMBOLS = 100
 MAX_WATCHLIST_PER_USER = 25
 
-# Only signals at or above this confidence are posted to the site or sent as alerts
-MIN_POST_CONFIDENCE = float(os.environ.get("MIN_POST_CONFIDENCE", "0.50"))
+# Only signals at or above this confidence are posted to the site or sent as alerts.
+# Confidence is rounded to a whole percent before this check (44.6% counts as 45%).
+MIN_POST_CONFIDENCE = float(os.environ.get("MIN_POST_CONFIDENCE", "0.45"))
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 PAPER_TRADE = os.environ.get("PAPER_TRADE", "false").lower() == "true"

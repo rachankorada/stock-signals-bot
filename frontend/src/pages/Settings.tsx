@@ -59,13 +59,13 @@ export default function SettingsPage() {
       <div className="card form">
         <h2>Which signals you get</h2>
         <label>
-          Minimum confidence: {Math.max(settings.min_confidence, 50)}%
+          Minimum confidence: {Math.max(settings.min_confidence, 45)}%
           <input
-            type="range" min={50} max={90} step={5} value={Math.max(settings.min_confidence, 50)}
+            type="range" min={45} max={90} step={5} value={Math.max(settings.min_confidence, 45)}
             onChange={(e) => setSettings({ ...settings, min_confidence: Number(e.target.value) })}
             onPointerUp={() => save(settings)} onKeyUp={() => save(settings)}
           />
-          <small>Only signals at 50% confidence or higher are ever posted. Raise this to get fewer, higher-confidence signals.</small>
+          <small>Only signals at 45% confidence or higher are ever posted. Raise this to get fewer, higher-confidence signals.</small>
         </label>
         <fieldset>
           <legend>Timeframes</legend>

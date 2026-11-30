@@ -39,8 +39,8 @@ on notifications in Settings. Leave the command running during market hours (9:3
 6. **Lifecycle** – each signal is tracked to target, stop or expiry and added to the track
    record (`backend/engine/core.py`).
 
-Only signals with confidence of 50% or higher are posted or sent as alerts
-(`MIN_POST_CONFIDENCE` in `backend/config.py`, or the same name in `.env`).
+Only signals with confidence of 45% or higher are posted or sent as alerts. Confidence is rounded to a
+whole percent first (`MIN_POST_CONFIDENCE` in `backend/config.py`, or the same name in `.env`).
 
 Stops sit beyond the level that invalidates the setup, bounded to 1.0–2.5 ATR. Targets are 1R
 and 2R (a closer first target is what lets honest confidence reach 50%). Every signal is closed by 15:55 ET.

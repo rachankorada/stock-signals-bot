@@ -114,14 +114,17 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
     if others:
         log.info("signal %s %s: ticker in use by the other strategy, skipped", sig["id"], sym)
         return
+    held = [p for p in trading.get_all_positions() if p.symbol == sym]
+    if held:   # one trade per ticker: an earlier signal's trade (possibly from an earlier day) is still open
+        log.info("signal %s %s: already holding %s shares from an earlier signal, skipped", sig["id"], sym, held[0].qty)
+        return
     stopped_at = last_stop_out(trading, sym)
     if stopped_at is not None and pd.Timestamp.now(tz=ET) - stopped_at < pd.Timedelta(minutes=COOLDOWN_MIN):
         log.info("signal %s %s: stopped out at %s, cooling down, skipped", sig["id"], sym, f"{stopped_at:%H:%M}")
         return
     try:
         trading.submit_order(LimitOrderRequest(
-            # Good till cancelled only as a safety net: every trade is closed before the bell (end_of_day),
-            # and if that ever fails the stop and target keep protecting it overnight
+            # Good till cancelled: the trade runs, overnight if need be, until its stop or target fills
             symbol=sym, qty=qty, side=OrderSide.BUY if d > 0 else OrderSide.SELL, time_in_force=TimeInForce.GTC,
             limit_price=round(sig["entry"] + d * ENTRY_CHASE_R * sig["risk"], 2),
             order_class=OrderClass.BRACKET, client_order_id=order_id(sig, news_bot.code(adj["agreement"])),
@@ -223,8 +226,48 @@ def handle(trading: TradingClient, event: dict, equity: float, news: pd.DataFram
     sig = event["signal"]
     if event["type"] == "signal":
         place(trading, sig, equity, news)
+    elif sig.get("status") == "expired":
+        # the site stops tracking a signal after a few hours; the bot's trade keeps its stop and target
+        log.info("signal %s %s: the site's tracking expired; the trade stays open until its stop or target",
+                 sig["id"], sig["symbol"])
     elif sig.get("closed_at"):
         finish(trading, sig)
+
+
+def cancel_waiting_entries(trading: TradingClient, today: pd.Timestamp) -> int:
+    """At the bell: cancel signal entries that never filled (filled trades are left alone)."""
+    n = 0
+    for parent in day_orders(trading, today):
+        if ((parent.client_order_id or "").startswith(PREFIX + "-") and parent.status.value in OPEN
+                and float(parent.filled_qty or 0) == 0):
+            try:
+                trading.cancel_order_by_id(parent.id)
+                n += 1
+            except Exception as exc:
+                log.warning("%s: could not cancel a waiting entry: %s", parent.symbol, str(exc)[:200])
+    return n
+
+
+def check_protected(trading: TradingClient) -> list:
+    """Every share held must have a live stop order behind it. Logs what is held overnight; a position
+    with no stop is reported as a problem (the workflow then opens an alert)."""
+    positions = trading.get_all_positions()
+    # A bracket's stop leg sits as "held" while its target is live, and Alpaca's open-orders list leaves
+    # held orders out, so look at every recent order's legs
+    after = pd.Timestamp.now(tz=ET) - pd.Timedelta(days=100)   # GTC orders expire after 90 days
+    stops = set()
+    for o in trading.get_orders(GetOrdersRequest(status=QueryOrderStatus.ALL, limit=500, nested=True,
+                                                 after=after.to_pydatetime())):
+        for x in [o, *(o.legs or [])]:
+            if x.type.value in ("stop", "stop_limit", "trailing_stop") and x.status.value in OPEN:
+                stops.add(o.symbol)
+    for p in positions:
+        if p.symbol in stops:
+            log.info("%s: %s %s shares open, stop and target on (unrealized $%.2f)", p.symbol,
+                     "long" if float(p.qty) > 0 else "short", abs(float(p.qty)), float(p.unrealized_pl or 0))
+        else:
+            log.warning("%s: %s shares held without a stop order", p.symbol, p.qty)
+    return [p.symbol for p in positions]
 
 
 def is_open_trade(parent) -> bool:

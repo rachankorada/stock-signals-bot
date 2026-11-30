@@ -179,6 +179,7 @@ class Engine:
             from backend.bot.news_bot import CONF_STEP, acting
             news = acting(news)
             conf = conf + CONF_STEP * np.minimum(d * news, 0.0)
+        conf = np.round(conf, 2)   # whole percent: what is shown is what the threshold sees
 
         # A setup is validated when its timeframe and strategy passed the go-live gate
         p_min = meta.get("p_min")
@@ -210,7 +211,7 @@ class Engine:
             "entry_max": round(entry + direction * 0.25 * r, 4),
             "stop": round(float(stop[pick]), 4), "tp1": round(float(tp1[pick]), 4),
             "tp2": round(float(tp2[pick]), 4), "risk": round(r, 4), "cost_r": round(float(cost_r[pick]), 4),
-            "confidence": round(float(conf[pick]), 4),
+            "confidence": round(float(conf[pick]), 2),
             "reasons": describe(last, direction) + news_reason(news, direction),
             "history": meta.get("history", {}).get(strategy, {}), "validated": int(bool(validated[pick])),
             "status": "active", "created_at": iso(now), "expires_at": iso(expires), "checked_until": iso(now),
