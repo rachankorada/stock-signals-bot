@@ -1,7 +1,15 @@
 """News scores for the signal follower: which tickers have news, which way it leans and how strongly.
 
-Every headline tagged with a ticker since the previous session's close is read twice and the two
-readings are averaged:
+From 2026-12-01 every headline is read by a free local language model (Qwen 2.5 7B through Ollama,
+NEWS_LLM / OLLAMA_URL) with two questions: is it MAJOR or minor news for this company, and will it make
+the stock rise, fall or neither against the market. The answer probabilities give each headline a
+score (p(up) - p(down), scaled by how far from neutral) and a major probability. In tests it read
+headlines far better than FinBERT or our MiniLM model (backend/research/news_llm.py, news_major.py),
+though no reader predicted direction after costs. When Ollama is not running, the older readers below
+are used instead.
+
+Older readers (fallback) -- every headline tagged with a ticker since the previous session's close is
+read twice and the two readings are averaged:
   FinBERT      a free model trained on financial text (tone); a keyword reading if it cannot load
   news model   our own: a small local language model turns the headline into a meaning vector, and a
                model trained on 3 years of price reactions maps it (with event flags) to an expected
@@ -30,7 +38,10 @@ reading in its order id; the report shows results with and without the news adju
 
 Run:  python -m backend.bot.news_bot        (today's scores, as the bot sees them now)
 """
+import json
 import logging
+import math
+import os
 import re
 
 import numpy as np
@@ -74,7 +85,82 @@ _finbert = None          # False once it has failed to load
 _ml = None               # our news model; False once it has failed to load
 ML_WEIGHT = 1.0          # share of the news model in each headline's score (the rest is FinBERT).
                          # 1.0 from 2026-11-25: our model only, FinBERT just a fallback (user's trial)
-_seen = {}               # article id -> score, so each headline is read once per run
+_seen = {}               # (article id, ticker) -> score, so each headline is read once per run
+_major = {}              # (article id, ticker) -> probability the headline is major news
+
+# ---- the local language model reader ----------------------------------------------------------------
+LLM_MODEL = os.environ.get("NEWS_LLM", "qwen2.5:7b")
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+MAJOR_AT = 0.5           # major probability from which a headline counts as major news
+_llm = None              # True once the model answered, False when it is not available
+SYSTEM = "You are a careful equity analyst."
+DIRECTION_PROMPT = ("Stock: {sym}\nHeadline: {headline}\n\n"
+                    "Will this news make {sym} stock rise or fall compared with the overall market over the next "
+                    "few hours? Answer with exactly one word: up, down, or neutral.")
+MAJOR_PROMPT = (
+    "Stock: {sym}\nHeadline: {headline}\n\n"
+    "Is this headline MAJOR news for {sym} itself, the kind that can move the stock a lot (for example a CEO "
+    "change, a merger or acquisition, buying or building something big like a data center, launching an "
+    "important new product, a big contract, an earnings or guidance surprise, a regulatory decision), or is it "
+    "MINOR (routine filings, analyst notes, small updates, market commentary, news mainly about other "
+    "companies)? Answer with exactly one word: major or minor.")
+
+
+def _ask(prompt: str, words: tuple) -> dict:
+    """Probability of each one-word answer, read from the model's first output token."""
+    import requests
+    body = {"model": LLM_MODEL, "stream": False, "logprobs": True, "top_logprobs": 20, "keep_alive": "60m",
+            "options": {"num_predict": 1, "temperature": 0},
+            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
+    r = requests.post(OLLAMA_URL + "/api/chat", json=body, timeout=300)
+    r.raise_for_status()
+    p = dict.fromkeys(words, 0.0)
+    for t in r.json()["logprobs"][0]["top_logprobs"]:
+        w = t["token"].strip().lower()
+        if w in p:
+            p[w] += math.exp(t["logprob"])
+    return p
+
+
+def llm_read(sym: str, headline: str) -> tuple:
+    """(score in [-1, 1], major probability) for one headline about one ticker."""
+    h = (headline or "").strip()
+    d = _ask(DIRECTION_PROMPT.format(sym=sym, headline=h), ("up", "down", "neutral"))
+    tot = sum(d.values())
+    score = (d["up"] - d["down"]) / tot if tot else 0.0       # direction, scaled by how far from neutral
+    m = _ask(MAJOR_PROMPT.format(sym=sym, headline=h), ("major", "minor"))
+    major = m["major"] / (m["major"] + m["minor"]) if m["major"] + m["minor"] else 0.0
+    return float(score), float(major)
+
+
+def llm_ready() -> bool:
+    """Is the local model there? Checked once per run (the first answer also loads it)."""
+    global _llm
+    if _llm is None:
+        try:
+            import time
+            t0 = time.time()
+            llm_read("AAPL", "Apple Unveils New iPhone")
+            _llm = True
+            log.info("news reader: %s via Ollama (first answer in %.1f s)", LLM_MODEL, time.time() - t0)
+        except Exception as exc:
+            _llm = False
+            log.warning("news LLM unavailable (%s); using the older news model", str(exc)[:150])
+    return _llm
+
+
+def save_reads(path):
+    """Keep the day's readings so the afternoon job does not read the same headlines again."""
+    path.write_text(json.dumps({f"{k[0]}|{k[1]}": [_seen[k], _major.get(k, 0.0)] for k in list(_seen)}))
+
+
+def load_reads(path):
+    if path.exists():
+        for k, (s, m) in json.loads(path.read_text()).items():
+            i, sym = k.rsplit("|", 1)
+            key = (int(i) if i.lstrip("-").isdigit() else i, sym)
+            _seen[key], _major[key] = float(s), float(m)
+        log.info("news readings carried over: %d headlines", len(_seen))
 
 
 def strength(score: float) -> str:
@@ -83,6 +169,8 @@ def strength(score: float) -> str:
 
 def method() -> str:
     """Which readers score headlines (after the first call)."""
+    if _llm:
+        return f"llm:{LLM_MODEL}"
     if _ml and ML_WEIGHT >= 1:
         return "news-model"
     return ("finbert" if _finbert else "keywords") + ("+news-model" if _ml else "")
@@ -189,38 +277,62 @@ def scores(symbols: list, since: pd.Timestamp, until: pd.Timestamp = None) -> pd
             log.warning("%s: news fetch failed: %s", sym, str(exc)[:120])
             news = pd.DataFrame()
         news = news[(news["n_symbols"] <= 2) & news["headline"].notna()] if len(news) else news
+        major, major_headline = 0.0, ""
         if len(news):
-            new = [i for i in news.index if i not in _seen]
-            if new:
+            new = [i for i in news.index if (i, sym) not in _seen]
+            if new and llm_ready():
+                for i in new:
+                    h = news.at[i, "headline"]
+                    try:
+                        s, m = (0.0, 0.0) if is_routine(h) else llm_read(sym, h)
+                    except Exception as exc:
+                        log.warning("%s: news LLM failed on one headline: %s", sym, str(exc)[:120])
+                        continue   # tried again at the next refresh
+                    _seen[(i, sym)], _major[(i, sym)] = s, m
+            elif new:
                 for i, s in zip(new, read_articles(news.loc[new, "headline"].tolist(), news.loc[new, "created_at"].tolist())):
-                    _seen[i] = float(s)
-            fb = np.array([_seen[i] for i in news.index])
+                    _seen[(i, sym)] = float(s)
+            news = news[[(i, sym) in _seen for i in news.index]]
+        if len(news):
+            fb = np.array([_seen[(i, sym)] for i in news.index])
+            mj = np.array([_major.get((i, sym), 0.0) for i in news.index])
             score = combine(fb, news["n_symbols"])
             top = news.iloc[int(np.argmax(np.abs(fb)))]["headline"]
+            major = float(mj.max())
+            major_headline = news.iloc[int(np.argmax(mj))]["headline"] if major >= MAJOR_AT else ""
         else:
             score, top = 0.0, ""
         rows.append({"symbol": sym, "articles": len(news), "score": round(score, 3), "strength": strength(score),
-                     "headline": str(top)[:110]})
+                     "headline": str(top)[:110], "major": round(major, 2), "major_headline": str(major_headline)[:110]})
     return pd.DataFrame(rows).set_index("symbol")
 
 
 def adjust(sig: dict, table: pd.DataFrame) -> dict:
     """How the news steers one signal."""
-    score = float(table["score"].get(sig["symbol"], 0.0)) if table is not None and len(table) else 0.0
+    have = table is not None and len(table) > 0 and sig["symbol"] in table.index
+    score = float(table.at[sig["symbol"], "score"]) if have else 0.0
+    major = bool(have and "major" in table.columns and float(table.at[sig["symbol"], "major"]) >= MAJOR_AT)
     a = sig["direction"] * acting(score)
     # the engine has already moved the signal's confidence by the news (Engine.news_score)
     return {"score": score, "agreement": a, "strength": strength(score), "size": size_for(a) if STEER else 1.0,
-            "confidence": float(sig.get("confidence", 0))}
+            "confidence": float(sig.get("confidence", 0)), "major": major,
+            "major_headline": str(table.at[sig["symbol"], "major_headline"]) if major else ""}
 
 
-def code(a: float) -> str:
-    """Agreement for an order id ('-' separates the id's parts): p42 = +0.42, m30 = -0.30."""
+def code(a: float, major: bool = False) -> str:
+    """Agreement for an order id ('-' separates the id's parts): p42 = +0.42, m30 = -0.30; capital P/M
+    when the ticker has major news (from 2026-12-01)."""
     v = int(round(abs(a) * 100))
-    return f"{'p' if a >= 0 else 'm'}{min(v, 99):02d}"
+    c = "p" if a >= 0 else "m"
+    return f"{c.upper() if major else c}{min(v, 99):02d}"
 
 
 def decode(c: str) -> float:
-    return (1 if c[0] == "p" else -1) * int(c[1:]) / 100
+    return (1 if c[0].lower() == "p" else -1) * int(c[1:]) / 100
+
+
+def is_major_code(c: str) -> bool:
+    return c[:1].isupper()
 
 
 def size_for(a: float, size_max: float = None) -> float:
@@ -234,6 +346,11 @@ def show(table: pd.DataFrame, title: str):
     for sym, r in hot.iterrows():
         log.info("  %-5s %-8s %-8s %+.2f  (%d articles)  %s", sym, r["strength"],
                  "positive" if r["score"] > 0 else "negative", r["score"], r["articles"], r["headline"])
+    if "major" in table.columns:
+        big = table[table["major"] >= MAJOR_AT]
+        log.info("%s: major news on %d tickers (reader %s)", title, len(big), method())
+        for sym, r in big.iterrows():
+            log.info("  MAJOR %-5s %.2f  %s", sym, r["major"], r["major_headline"])
 
 
 if __name__ == "__main__":

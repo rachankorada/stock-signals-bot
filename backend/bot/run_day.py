@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from datetime import timedelta
 
@@ -121,16 +122,35 @@ def run(until: str = None):
     symbols = config.BOT_TICKERS
     log.info("signal engine ready: %d tickers, models for %s", len(symbols), sorted(engine.models))
 
-    # News since the last close, read before the open and again every 15 minutes; it steers each signal
+    # News since the last close, read before the open and again every 15 minutes. It is recorded with each
+    # trade (and shown with each signal) but steers nothing (news_bot.STEER). The local language model can
+    # take seconds per headline, so once the market is open news is read in a background thread and the
+    # minute loop never waits for it; the day's readings are kept in a file for the afternoon job.
     news_since = guarded("news window", news_bot.window_start, trading, today) or opens - pd.Timedelta(hours=17, minutes=30)
+    reads = DIR / f"news_reads_{today:%Y-%m-%d}.json"
+    guarded("earlier news readings", news_bot.load_reads, reads)
+    current = {"table": None, "thread": None}
+
     def read_news(title):
         table = guarded("news scores", news_bot.scores, symbols, news_since)
         if table is not None:
             news_bot.show(table, title)
             table.to_csv(DIR / f"news_{today:%Y-%m-%d}.csv")
+            current["table"] = table
+            guarded("saving news readings", news_bot.save_reads, reads)
         return table
-    news = read_news("news since the last close")
-    current = {"table": news}
+
+    def read_news_later(title):
+        if current["thread"] is not None and current["thread"].is_alive():
+            log.info("news: still reading the previous batch, %s skipped", title)
+            return
+        current["thread"] = threading.Thread(target=read_news, args=(title,), daemon=True)
+        current["thread"].start()
+
+    if now() < opens - timedelta(minutes=2):
+        read_news("news since the last close")
+    else:
+        read_news_later("news since the last close")
     engine.news_score = lambda sym: (float(current["table"]["score"].get(sym, 0.0))
                                      if current["table"] is not None else 0.0)
 
@@ -154,9 +174,7 @@ def run(until: str = None):
                 log.info("too late for today's stocks-in-play entries")
 
         if boundary.minute % 15 == 14:   # fresh news one minute before each 15-minute signal check
-            fresh = read_news(f"news at {boundary:%H:%M}")
-            news = fresh if fresh is not None else news
-            current["table"] = news
+            read_news_later(f"news at {boundary:%H:%M}")
 
         # Every minute: update the signal engine and act on what it says
         try:
@@ -173,7 +191,7 @@ def run(until: str = None):
                         log.info("signal %s %s posted after %s ET: not traded (too close to the bell)",
                                  event["signal"]["id"], event["signal"]["symbol"], f"{last_entry:%H:%M}")
                     continue
-                guarded("signal order", signal_bot.handle, trading, event, equity, news)
+                guarded("signal order", signal_bot.handle, trading, event, equity, current["table"])
         except Exception:
             log.exception("signal engine error at %s", f"{boundary:%H:%M}")
 

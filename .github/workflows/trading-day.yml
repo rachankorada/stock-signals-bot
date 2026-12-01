@@ -127,12 +127,30 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: hf-models-v2
+      # News reader: a free local language model (Qwen 2.5 7B through Ollama, CPU only). If any of this
+      # fails the bot falls back to the older news model, so these steps may not fail the job.
+      - uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: ~/.ollama/models
+          key: ollama-qwen2.5-7b-v1
+      - name: News language model (Ollama, Qwen 2.5 7B)
+        continue-on-error: true
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true
+          mkdir -p ~/.ollama/models
+          OLLAMA_MODELS=$HOME/.ollama/models nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:11434/api/version && break; sleep 1; done
+          ollama pull qwen2.5:7b
+          ollama list
       - run: mkdir -p botdata/models && cp backend/bot/models/* botdata/models/
       - name: Check only (places nothing)
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'check'
         run: |
           python -m backend.bot.inplay_bot check
           python -c "from backend.engine.core import Engine; e = Engine(); print('signal models loaded:', sorted(e.models))"
+          python -m backend.bot.news_bot
       - name: Report
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'report'
         run: python -m backend.bot.run_day report
@@ -175,6 +193,23 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: hf-models-v2
+      # News reader: a free local language model (Qwen 2.5 7B through Ollama, CPU only). If any of this
+      # fails the bot falls back to the older news model, so these steps may not fail the job.
+      - uses: actions/cache@v6
+        continue-on-error: true
+        with:
+          path: ~/.ollama/models
+          key: ollama-qwen2.5-7b-v1
+      - name: News language model (Ollama, Qwen 2.5 7B)
+        continue-on-error: true
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true
+          mkdir -p ~/.ollama/models
+          OLLAMA_MODELS=$HOME/.ollama/models nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:11434/api/version && break; sleep 1; done
+          ollama pull qwen2.5:7b
+          ollama list
       - run: mkdir -p botdata/models && cp backend/bot/models/* botdata/models/
       - uses: actions/download-artifact@v8
         continue-on-error: true
