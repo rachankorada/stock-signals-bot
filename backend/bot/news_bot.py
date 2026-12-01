@@ -113,6 +113,69 @@ MAJOR_PROMPT = (
     "companies)? Answer with exactly one word: major or minor.")
 
 
+# ---- does the headline name the company? ------------------------------------------------------------
+# The news feed sometimes tags a ticker to a headline about another company (on 2026-12-01 "Costain
+# Selected for Thames Water's GBP 4 Billion Infrastructure Framework" was tagged COST). A headline that
+# names neither the company nor one of its well-known brands or leaders can not be major news for it.
+COMPANY_NAMES = {
+    "AAPL": ["apple", "iphone", "ipad", "mac", "macbook", "app store", "tim cook", "vision pro"],
+    "MSFT": ["microsoft", "azure", "windows", "xbox", "copilot", "satya nadella", "nadella", "linkedin"],
+    "NVDA": ["nvidia", "jensen huang", "geforce", "blackwell", "rubin", "cuda"],
+    "AMD": ["amd", "advanced micro devices", "lisa su", "ryzen", "radeon", "epyc", "instinct"],
+    "TSLA": ["tesla", "elon musk", "musk", "cybertruck", "model y", "model 3", "robotaxi", "optimus", "autopilot"],
+    "AMZN": ["amazon", "aws", "andy jassy", "jassy", "prime video", "whole foods", "alexa", "kuiper", "zoox"],
+    "META": ["meta", "facebook", "instagram", "whatsapp", "zuckerberg", "threads", "oculus", "llama"],
+    "GOOGL": ["alphabet", "google", "youtube", "waymo", "gemini", "sundar pichai", "pichai", "android", "deepmind"],
+    "NFLX": ["netflix"],
+    "JPM": ["jpmorgan", "jp morgan", "j.p. morgan", "chase", "jamie dimon", "dimon"],
+    "BAC": ["bank of america", "bofa", "merrill", "moynihan"],
+    "GS": ["goldman", "goldman sachs", "solomon"],
+    "XOM": ["exxon", "exxonmobil", "exxon mobil", "darren woods"],
+    "UNH": ["unitedhealth", "united health", "optum", "unitedhealthcare"],
+    "LLY": ["lilly", "eli lilly", "mounjaro", "zepbound", "orforglipron", "donanemab", "kisunla"],
+    "PFE": ["pfizer", "bourla"],
+    "WMT": ["walmart", "wal-mart", "sam's club", "doug mcmillon"],
+    "COST": ["costco"],
+    "BA": ["boeing", "737", "787", "777", "starliner", "ortberg"],
+    "CAT": ["caterpillar"],
+    "DIS": ["disney", "disneyland", "disney+", "espn", "pixar", "marvel", "hulu", "iger", "abc"],
+    "PLTR": ["palantir", "alex karp", "karp"],
+    "COIN": ["coinbase", "brian armstrong"],
+    "SOFI": ["sofi", "noto"],
+    "F": ["ford", "jim farley", "farley", "f-150", "mustang", "bronco", "lincoln"],
+    "AVGO": ["broadcom", "hock tan", "vmware"],
+    "V": ["visa"],
+    "CVX": ["chevron", "hess", "mike wirth"],
+    "HD": ["home depot"],
+    "KO": ["coca-cola", "coca cola", "coke", "quincey"],
+    "SLB": ["slb", "schlumberger"],
+    "KMI": ["kinder morgan"],
+    "FCX": ["freeport", "freeport-mcmoran", "grasberg"],
+    "CMG": ["chipotle"],
+    "KR": ["kroger"],
+    "MO": ["altria", "marlboro", "philip morris usa", "njoy", "on!"],
+    "ABT": ["abbott", "freestyle libre", "libre"],
+    "NEE": ["nextera", "florida power & light", "fpl"],
+    "CMCSA": ["comcast", "nbcuniversal", "nbc", "peacock", "xfinity", "universal", "sky"],
+    "O": ["realty income"],
+}
+_name_rx = {}
+
+
+def names_company(sym: str, headline: str) -> bool:
+    """Does the headline name this ticker's company (or its ticker, a brand or a leader)? Tickers
+    not in COMPANY_NAMES are given the benefit of the doubt."""
+    words = COMPANY_NAMES.get(sym)
+    if not words:
+        return True
+    if sym not in _name_rx:
+        alts = [re.escape(w) for w in words]
+        if len(sym) > 1:   # one-letter tickers (F, V, O) are ordinary words or letters in a headline
+            alts.append(re.escape(sym))
+        _name_rx[sym] = re.compile(r"(?<![\w])(?:" + "|".join(alts) + r")(?![\w])", re.I)
+    return bool(_name_rx[sym].search(headline or ""))
+
+
 def _ask(prompt: str, words: tuple) -> dict:
     """Probability of each one-word answer, read from the model's first output token."""
     import requests
@@ -295,6 +358,9 @@ def scores(symbols: list, since: pd.Timestamp, until: pd.Timestamp = None) -> pd
                     except Exception as exc:
                         log.warning("%s: news LLM failed on one headline: %s", sym, str(exc)[:120])
                         continue   # tried again at the next refresh
+                    if m >= MAJOR_AT and not names_company(sym, h):
+                        log.info("%s: headline does not name the company, not counted as major: %s", sym, h[:100])
+                        m = 0.0
                     _seen[(i, sym)], _major[(i, sym)] = s, m
             elif new:
                 for i, s in zip(new, read_articles(news.loc[new, "headline"].tolist(), news.loc[new, "created_at"].tolist())):
