@@ -235,6 +235,7 @@ def check_user_list(user_id: int) -> dict:
     from backend.engine.watchlist_check import check_list
     symbols = [r["symbol"] for r in user_symbols(user_id)]
     result = check_list(symbols) if symbols else {"tickers": {}, "groups": []}
+    result["symbols"] = sorted(symbols)
     db.kv_set(f"list_check:{user_id}", json.dumps(result))
     return result
 
@@ -262,7 +263,15 @@ def get_watchlist(user=Depends(current_user)):
 def get_list_check(user=Depends(current_user)):
     """The automatic check of this subscriber's list: peers, groups that move together, overlap
     (multicollinearity), beta, volatility, liquidity and history per ticker."""
-    return stored_check(user["id"]) or check_user_list(user["id"])
+    have = stored_check(user["id"])
+    current = sorted(r["symbol"] for r in user_symbols(user["id"]))
+    if have and have.get("symbols") == current:
+        return have
+    try:   # the list changed and the background check has not finished: check it now
+        return check_user_list(user["id"])
+    except Exception as exc:
+        log.warning("list check for user %s failed: %s", user["id"], str(exc)[:200])
+        raise HTTPException(503, "The list check is not available right now. Try again in a minute.")
 
 
 @app.post("/api/watchlist")

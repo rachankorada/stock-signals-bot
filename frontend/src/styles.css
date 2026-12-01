@@ -706,3 +706,28 @@ summary {
     overflow-x: auto;
   }
 }
+
+/* ---- watchlist check ---- */
+.list-check {
+  margin-top: 24px;
+}
+.list-check h3 {
+  margin: 16px 0 8px;
+}
+.groups {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.list-check tbody th {
+  text-align: left;
+}
+.note {
+  display: block;
+  color: var(--muted);
+}
+.note.warn {
+  color: var(--warn);
+}

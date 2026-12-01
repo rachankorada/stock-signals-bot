@@ -111,3 +111,5 @@ def test_list_check_is_per_user(client, monkeypatch):
     assert sorted(client.get("/api/watchlist/check", headers=a).json()["tickers"]) == ["CVX", "XOM"]
     assert sorted(client.get("/api/watchlist/check", headers=b).json()["tickers"]) == ["AAPL"]
     assert client.get("/api/watchlist/check").status_code == 401
+    watch("b@example.test", "MSFT")   # a changed list is checked again
+    assert sorted(client.get("/api/watchlist/check", headers=b).json()["tickers"]) == ["AAPL", "MSFT"]

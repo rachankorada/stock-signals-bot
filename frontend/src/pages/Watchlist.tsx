@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, post } from "../api";
+import ListCheck from "../components/ListCheck";
 
 interface Item {
   symbol: string;
@@ -99,6 +100,7 @@ export default function Watchlist() {
           ))}
         </ul>
       )}
+      {items.length > 0 && <ListCheck listKey={items.map((i) => i.symbol).sort().join(",")} />}
     </>
   );
 }
