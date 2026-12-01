@@ -247,9 +247,44 @@ def report(major_share: float = 0.10):
     x.to_parquet(D / "major_table.parquet")
 
 
+# ---- every headline on the signal tickers (for the risk-filter test) ------------------------------
+
+def all_path(tag: str):
+    return D / f"all_{tag}.parquet"
+
+
+def score_all(tag: str = "gemma12b", workers: int = int(os.environ.get("WORKERS", "32"))):
+    """The direction prompt (news_llm) on every headline of the 30 tickers the signal model trades,
+    keyed by row of articles_text. Starts from the sample already scored. Resumable."""
+    from concurrent.futures import ThreadPoolExecutor
+    d = pd.read_parquet(D / "articles_text.parquet", columns=["id", "symbol", "headline"])
+    d["row"] = np.arange(len(d))
+    d = d[d["symbol"].isin(config.TRAIN_TICKERS)]
+    path = all_path(tag)
+    if path.exists():
+        done = pd.read_parquet(path)
+    else:
+        seed = L.sample(6000)[["id", "symbol"]].merge(pd.read_parquet(L.out_path(tag)).drop_duplicates("id"), on="id")
+        done = d.merge(seed, on=["id", "symbol"])[["row", "llm_dir", "llm_imp"]]
+    todo = d[~d["row"].isin(done["row"])]
+    print(f"{tag} all: {len(done)} already scored, {len(todo)} to go", flush=True)
+    parts, t0, model = [done], time.time(), L.OLLAMA_MODELS[tag]
+    with ThreadPoolExecutor(workers) as ex:
+        for i in range(0, len(todo), 500):
+            b = todo.iloc[i:i + 500]
+            res = list(ex.map(lambda r: L._ollama_one(model, r[0], r[1]), zip(b["symbol"], b["headline"])))
+            parts.append(pd.DataFrame({"row": b["row"].to_numpy(), "llm_dir": [x[0] for x in res],
+                                       "llm_imp": [x[1] for x in res]}))
+            pd.concat(parts, ignore_index=True).to_parquet(path)
+            n = i + len(b)
+            print(f"{tag} all {n}/{len(todo)}  {n / (time.time() - t0):.1f}/s", flush=True)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "report"
-    if cmd == "llm":
+    if cmd == "all":
+        score_all(sys.argv[2] if len(sys.argv) > 2 else "gemma12b")
+    elif cmd == "llm":
         tag = sys.argv[2]
         score_local(tag) if tag == "qwen1.5b" else score_ollama(tag)
     else:
