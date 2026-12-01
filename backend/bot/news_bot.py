@@ -30,7 +30,7 @@ only take risk away (from 2026-11-27):
 
 From 2026-12-01 news steers trades both ways, at the user's request ("news should drive bigger and
 better trades"). A ticker's news counts when its score is at least moderate (|score| >= 0.35); major news
-counts, other news does not (w = 1 or 0). With a = trade direction x score x w, from -1 (against) to +1 (with):
+counts fully, other news a third (w = 1 or 1/3, MINOR_WEIGHT). With a = trade direction x score x w, from -1 (against) to +1 (with):
     confidence        + 0.10 * a      (with the trade up, against it down; this can decide which setup,
                                        long or short, is posted, and whether it reaches the 45% bar)
     trade size        1 + a, from 0.5x to 2x (still at most 20% of the account)
@@ -70,7 +70,7 @@ STEER_BOTH_FROM = "2026-12-01"
 CONF_STEP = 0.10        # confidence change at full agreement / disagreement
 SIZE_STEP = 1.0         # size change per unit of agreement
 SIZE_MIN, SIZE_MAX = 0.5, 2.0
-MINOR_WEIGHT = 0.0      # from 2026-12-01 (user): only major news steers; other news is recorded only
+MINOR_WEIGHT = 1 / 3    # from 2026-12-01 (user): news that is not major counts a third (to be tuned)
 SKIP_AT = -0.6          # major news this strongly against the trade: skipped
 # The protective rule of 2026-11-27..30 (kept to value those days' trades in the report)
 OLD_SIZE_MIN, OLD_SIZE_MAX, CAUTION_AT, CAUTION_SIZE = 0.25, 1.0, -0.4, 0.25
