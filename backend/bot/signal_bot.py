@@ -65,7 +65,8 @@ def parse_id(cid: str) -> dict:
     parts = cid.split("-")
     return {"signal": int(parts[2]), "timeframe": int(parts[3]), "risk": int(parts[-1]) / 10000,
             "news": news_bot.decode(parts[4]) if len(parts) == 6 else None,
-            "major": news_bot.is_major_code(parts[4]) if len(parts) == 6 else None}
+            "major": news_bot.is_major_code(parts[4]) if len(parts) == 6 else None,
+            "peer": news_bot.is_peer_code(parts[4]) if len(parts) == 6 else None}
 
 
 def day_orders(trading: TradingClient, today: pd.Timestamp, status=QueryOrderStatus.ALL, symbol=None) -> list:
@@ -132,7 +133,7 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
             # Good till cancelled: the trade runs, overnight if need be, until its stop or target fills
             symbol=sym, qty=qty, side=OrderSide.BUY if d > 0 else OrderSide.SELL, time_in_force=TimeInForce.GTC,
             limit_price=round(sig["entry"] + d * ENTRY_CHASE_R * sig["risk"], 2),
-            order_class=OrderClass.BRACKET, client_order_id=order_id(sig, news_bot.code(adj["agreement"], adj["major"])),
+            order_class=OrderClass.BRACKET, client_order_id=order_id(sig, news_bot.code(adj["agreement"], adj["major"], bool(adj["peer"]))),
             take_profit=TakeProfitRequest(limit_price=round(sig["tp1"], 2)),
             stop_loss=StopLossRequest(stop_price=round(sig["stop"], 2))))
         log.info("signal %s: %s %d %s (%dm, %.0f%% confidence, %.0f%% with news) entry ~%.2f stop %.2f target %.2f; "
@@ -143,6 +144,8 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
                  adj["size"])
         if adj["major"]:
             log.info("signal %s %s: major news today: %s", sig["id"], sym, adj["major_headline"])
+        if adj["peer"]:
+            log.info("signal %s %s: major news on its peer %s: %s", sig["id"], sym, adj["peer"], adj["peer_headline"])
     except Exception as exc:
         log.warning("signal %s %s: order rejected: %s", sig["id"], sym, str(exc)[:200])
 
@@ -362,7 +365,7 @@ def day_trades(trading: TradingClient, today: pd.Timestamp, open_too: bool = Fal
         rows.append({"day": f"{today:%Y-%m-%d}", "signal": ids["signal"], "symbol": o.symbol, "timeframe": ids["timeframe"],
                      "direction": d, "qty": qty, "entry_time": pd.Timestamp(o.filled_at).tz_convert(ET).strftime("%H:%M:%S"),
                      "entry": round(entry, 4), "exit": round(exit_px, 4), "how": how, "pnl": round(pnl, 2),
-                     "r": round(pnl / (qty * risk), 3), "news": a, "major": ids["major"], "size": size,
+                     "r": round(pnl / (qty * risk), 3), "news": a, "major": ids["major"], "peer": ids["peer"], "size": size,
                      "pnl_without_news": round(pnl / size, 2)})
     return pd.DataFrame(rows)
 
@@ -415,6 +418,11 @@ def report(trading: TradingClient = None, show_trades: bool = True):
         if len(m):
             print("Signal follower, by major news on the ticker (news LLM, from 2026-12-01):")
             for g, x in m.groupby(m["major"].map({True: "major news", False: "no major news"})):
+                print(f"  {g}: {summary(x)}")
+        p = t[t["day"] >= "2026-12-02"]
+        if len(p):
+            print("Signal follower, by major news on a peer (tickers that trade together, from 2026-12-02):")
+            for g, x in p.groupby(p["peer"].map({True: "peer has major news", False: "no peer news"})):
                 print(f"  {g}: {summary(x)}")
         print(f"News adjustments: P&L ${n['pnl'].sum():,.2f} with them, ${n['pnl_without_news'].sum():,.2f} "
               f"at normal size ({len(n)} trades)")

@@ -72,6 +72,25 @@ MINOR_WEIGHT = 1 / 3    # from 2026-12-01 (user): news that is not major counts 
 SKIP_AT = -0.6          # major news this strongly against the trade: skipped
 # The protective rule of 2026-11-27..30 (kept to value those days' trades in the report)
 OLD_SIZE_MIN, OLD_SIZE_MAX, CAUTION_AT, CAUTION_SIZE = 0.25, 1.0, -0.4, 0.25
+
+# ---- peers: tickers that trade together -------------------------------------------------------------
+# From 2026-12-02 major news on a ticker is also flagged on its peers: tickers whose daily moves beyond the
+# market's correlate at 0.35 or more (backend/research/news_peers.py, before 2026-05-14; the same pairs
+# still correlate at a median 0.55 in the final six months). On big news a peer moves about 18% more than
+# usual (about 30% for correlations of 0.5 and up) and the same way as the news stock two times in three,
+# but at the same time: neither the LLM's direction nor the news stock's first 15 minutes said which way
+# the peer would go. So peer news is flagged (log, order id, report) and steers nothing unless PEER_WEIGHT
+# is raised.
+PEERS = {
+    "NVDA": {"AMD": 0.41}, "AMD": {"NVDA": 0.41},
+    "JPM": {"BAC": 0.67, "GS": 0.58}, "BAC": {"JPM": 0.67, "GS": 0.56}, "GS": {"JPM": 0.58, "BAC": 0.56},
+    "XOM": {"CVX": 0.82, "SLB": 0.61}, "CVX": {"XOM": 0.82, "SLB": 0.60}, "SLB": {"XOM": 0.61, "CVX": 0.60},
+    "WMT": {"COST": 0.49}, "COST": {"WMT": 0.49},
+    "COIN": {"SOFI": 0.37}, "SOFI": {"COIN": 0.37},
+    "KO": {"O": 0.45, "MO": 0.45, "NEE": 0.37}, "MO": {"KO": 0.45, "O": 0.36},
+    "NEE": {"O": 0.43, "KO": 0.37}, "O": {"KO": 0.45, "NEE": 0.43, "MO": 0.36},
+}
+PEER_WEIGHT = 0.0       # share of a peer's major news that steers a ticker (x correlation); 0 = flag only
 LEVELS = ((0.6, "strong"), (0.35, "moderate"), (0.15, "weak"))
 # From 2026-11-30: only moderate or strong news steers a signal; weak readings are noise (on 2026-11-27 a
 # Ford product launch read -0.29 and a Home Depot insider sale -0.16). They are still shown.
@@ -377,7 +396,28 @@ def scores(symbols: list, since: pd.Timestamp, until: pd.Timestamp = None) -> pd
             score, top = 0.0, ""
         rows.append({"symbol": sym, "articles": len(news), "score": round(score, 3), "strength": strength(score),
                      "headline": str(top)[:110], "major": round(major, 2), "major_headline": str(major_headline)[:110]})
-    return pd.DataFrame(rows).set_index("symbol")
+    return add_peers(pd.DataFrame(rows).set_index("symbol"))
+
+
+def add_peers(table: pd.DataFrame) -> pd.DataFrame:
+    """Columns peer / peer_headline: the most correlated peer with major news today, if any."""
+    table["peer"], table["peer_headline"] = "", ""
+    if "major" not in table.columns:
+        return table
+    for sym in table.index:
+        near = PEERS.get(sym, {})
+        for p in sorted(near, key=near.get, reverse=True):
+            if p in table.index and float(table.at[p, "major"]) >= MAJOR_AT:
+                table.at[sym, "peer"], table.at[sym, "peer_headline"] = p, table.at[p, "major_headline"]
+                break
+    return table
+
+
+def peer_of(table: pd.DataFrame, sym: str) -> tuple:
+    """(peer, its major headline) or ("", "")."""
+    if table is None or not len(table) or sym not in table.index or "peer" not in table.columns:
+        return "", ""
+    return str(table.at[sym, "peer"]), str(table.at[sym, "peer_headline"])
 
 
 def adjust(sig: dict, table: pd.DataFrame) -> dict:
@@ -387,10 +427,12 @@ def adjust(sig: dict, table: pd.DataFrame) -> dict:
     major = bool(have and "major" in table.columns and float(table.at[sig["symbol"], "major"]) >= MAJOR_AT)
     a = sig["direction"] * steer_value(table, sig["symbol"])
     # the engine has already moved the signal's confidence by the news (Engine.news_score = steer_value)
+    peer, peer_headline = peer_of(table, sig["symbol"])
     return {"score": score, "agreement": a, "strength": strength(score), "size": size_for(a) if STEER else 1.0,
             "skip": bool(STEER and major and a <= SKIP_AT),
             "confidence": float(sig.get("confidence", 0)), "major": major,
-            "major_headline": str(table.at[sig["symbol"], "major_headline"]) if major else ""}
+            "major_headline": str(table.at[sig["symbol"], "major_headline"]) if major else "",
+            "peer": peer, "peer_headline": peer_headline}
 
 
 def steer_value(table: pd.DataFrame, sym: str) -> float:
@@ -399,23 +441,31 @@ def steer_value(table: pd.DataFrame, sym: str) -> float:
     if table is None or not len(table) or sym not in table.index:
         return 0.0
     major = "major" in table.columns and float(table.at[sym, "major"]) >= MAJOR_AT
-    return acting(float(table.at[sym, "score"])) * (1.0 if major else MINOR_WEIGHT)
+    own = acting(float(table.at[sym, "score"])) * (1.0 if major else MINOR_WEIGHT)
+    peer, _ = peer_of(table, sym)
+    if PEER_WEIGHT and peer:
+        own += PEER_WEIGHT * PEERS[sym][peer] * acting(float(table.at[peer, "score"]))
+    return float(np.clip(own, -1.0, 1.0))
 
 
-def code(a: float, major: bool = False) -> str:
+def code(a: float, major: bool = False, peer: bool = False) -> str:
     """Agreement for an order id ('-' separates the id's parts): p42 = +0.42, m30 = -0.30; capital P/M
-    when the ticker has major news (from 2026-12-01)."""
+    when the ticker has major news (from 2026-12-01); a trailing x when a peer has (from 2026-12-02)."""
     v = int(round(abs(a) * 100))
     c = "p" if a >= 0 else "m"
-    return f"{c.upper() if major else c}{min(v, 99):02d}"
+    return f"{c.upper() if major else c}{min(v, 99):02d}" + ("x" if peer else "")
 
 
 def decode(c: str) -> float:
-    return (1 if c[0].lower() == "p" else -1) * int(c[1:]) / 100
+    return (1 if c[0].lower() == "p" else -1) * int(c[1:3]) / 100
 
 
 def is_major_code(c: str) -> bool:
     return c[:1].isupper()
+
+
+def is_peer_code(c: str) -> bool:
+    return c.endswith("x")
 
 
 def size_for(a: float) -> float:
@@ -445,6 +495,10 @@ def show(table: pd.DataFrame, title: str):
         log.info("%s: major news on %d tickers (reader %s)", title, len(big), method())
         for sym, r in big.iterrows():
             log.info("  MAJOR %-5s %.2f  %s", sym, r["major"], r["major_headline"])
+    if "peer" in table.columns:
+        for sym, r in table[table["peer"] != ""].iterrows():
+            log.info("  PEER  %-5s major news on %s (correlation %.2f): %s", sym, r["peer"],
+                     PEERS[sym][r["peer"]], r["peer_headline"])
 
 
 if __name__ == "__main__":
