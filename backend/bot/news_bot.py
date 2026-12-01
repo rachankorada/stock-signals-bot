@@ -20,6 +20,11 @@ only take risk away (from 2026-11-27):
     trade size        1 + min(a, 0), at least 0.25x; never above 1x
     caution           news against the trade (a <= -0.4): 0.25x, almost sitting it out
 
+From 2026-12-02 news no longer steers anything (STEER = False): on 87,989 headlines read by gemma3:12b,
+signals with big news against them did better than those with big news behind them, in both test periods
+(backend/research/news_risk.py), so the protective cut had no support. News is still read, logged and
+recorded in each order id, so its effect can be checked later.
+
 The backtest found news did not improve the signals (2026-11-23). Every trade carries its news
 reading in its order id; the report shows results with and without the news adjustments.
 
@@ -43,6 +48,8 @@ log = logging.getLogger("news")
 # with a trade changes nothing. Our news model has not shown it can tell good news from bad (held-out
 # tests, and on 2026-11-25 it read "insider stock sales" as positive and made a losing trade 1.26x),
 # so it may only take risk away, never add it.
+STEER = False           # from 2026-12-02 (user's choice): news is shown and recorded but changes no signal or size
+STEER_OFF_FROM = "2026-12-02"
 CONF_STEP = 0.15        # confidence cut at full disagreement: decides which setups are posted
 SIZE_STEP = 1.0         # size cut per unit of disagreement
 SIZE_MIN, SIZE_MAX = 0.25, 1.0
@@ -202,7 +209,7 @@ def adjust(sig: dict, table: pd.DataFrame) -> dict:
     score = float(table["score"].get(sig["symbol"], 0.0)) if table is not None and len(table) else 0.0
     a = sig["direction"] * acting(score)
     # the engine has already moved the signal's confidence by the news (Engine.news_score)
-    return {"score": score, "agreement": a, "strength": strength(score), "size": size_for(a),
+    return {"score": score, "agreement": a, "strength": strength(score), "size": size_for(a) if STEER else 1.0,
             "confidence": float(sig.get("confidence", 0))}
 
 

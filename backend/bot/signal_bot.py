@@ -352,7 +352,7 @@ def day_trades(trading: TradingClient, today: pd.Timestamp, open_too: bool = Fal
         a = ids["news"]
         # sizes up to 2x were allowed before news became protective only
         size = (news_bot.size_for(a, 2.0 if today < pd.Timestamp("2026-11-27") else news_bot.SIZE_MAX)
-                if a is not None else 1.0)
+                if a is not None and today < pd.Timestamp(news_bot.STEER_OFF_FROM) else 1.0)
         rows.append({"day": f"{today:%Y-%m-%d}", "signal": ids["signal"], "symbol": o.symbol, "timeframe": ids["timeframe"],
                      "direction": d, "qty": qty, "entry_time": pd.Timestamp(o.filled_at).tz_convert(ET).strftime("%H:%M:%S"),
                      "entry": round(entry, 4), "exit": round(exit_px, 4), "how": how, "pnl": round(pnl, 2),
