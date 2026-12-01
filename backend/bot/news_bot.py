@@ -79,8 +79,10 @@ OLD_SIZE_MIN, OLD_SIZE_MAX, CAUTION_AT, CAUTION_SIZE = 0.25, 1.0, -0.4, 0.25
 # still correlate at a median 0.55 in the final six months). On big news a peer moves about 18% more than
 # usual (about 30% for correlations of 0.5 and up) and the same way as the news stock two times in three,
 # but at the same time: neither the LLM's direction nor the news stock's first 15 minutes said which way
-# the peer would go. So peer news is flagged (log, order id, report) and steers nothing unless PEER_WEIGHT
-# is raised.
+# the peer would go. At the user's request (2026-12-01) a peer's news still moves a signal's confidence,
+# but less than news naming the stock itself: PEER_WEIGHT x correlation x the peer's score (at most about
+# 0.29 at a correlation of 0.87, below even direct minor news at 1/3). It is not named in the signal's
+# reasons (user), only in the bot's log, order id ("x") and report.
 PEERS = {
     "NVDA": {"AMD": 0.41}, "AMD": {"NVDA": 0.41},
     "JPM": {"BAC": 0.67, "GS": 0.58}, "BAC": {"JPM": 0.67, "GS": 0.56}, "GS": {"JPM": 0.58, "BAC": 0.56},
@@ -90,7 +92,7 @@ PEERS = {
     "KO": {"O": 0.45, "MO": 0.45, "NEE": 0.37}, "MO": {"KO": 0.45, "O": 0.36},
     "NEE": {"O": 0.43, "KO": 0.37}, "O": {"KO": 0.45, "NEE": 0.43, "MO": 0.36},
 }
-PEER_WEIGHT = 0.0       # share of a peer's major news that steers a ticker (x correlation); 0 = flag only
+PEER_WEIGHT = 1 / 3     # from 2026-12-02 (user): a peer's major news steers at a third x correlation (to be tuned)
 PEER_AT = 0.35          # correlation from which two tickers are peers
 PEER_DAYS = 500         # sessions of daily bars the live correlation uses
 PEER_MAX = 3            # peers kept per ticker
@@ -106,10 +108,8 @@ def peers_of(sym: str) -> dict:
 def peers_from_closes(closes: pd.DataFrame, market: str = "SPY") -> dict:
     """{ticker: {peer: correlation}} from daily closes (one column per ticker, plus the market): the
     correlation of daily returns beyond beta x the market's, as in backend/research/news_peers.py."""
-    r = closes.sort_index().pct_change()
-    m = r.pop(market)
-    beta = (r.rolling(60).cov(m) / m.rolling(60).var().to_numpy()[:, None]).shift(1).clip(0.3, 3).fillna(1.0)
-    ab = (r - beta.mul(m, axis=0)).iloc[61:]
+    from backend.engine.watchlist_check import abnormal_returns
+    ab = abnormal_returns(closes, market)[0]
     c = ab.corr(min_periods=150)
     out = {}
     for s in c.columns:
@@ -121,16 +121,9 @@ def peers_from_closes(closes: pd.DataFrame, market: str = "SPY") -> dict:
 def compute_peers(symbols: list, end: pd.Timestamp = None) -> dict:
     """Peers among `symbols` from about two years of daily bars (Alpaca, free). Sets the live peer list."""
     global _live_peers
-    from alpaca.data.enums import Adjustment
-    from alpaca.data.requests import StockBarsRequest
-    from alpaca.data.timeframe import TimeFrame
-    from backend.data.alpaca_data import client
-    end = (end or pd.Timestamp.now(tz=ET)).normalize()   # yesterday's close and before
-    start = end - pd.Timedelta(days=int(PEER_DAYS * 1.5))
-    req = StockBarsRequest(symbol_or_symbols=sorted(set(symbols) | {"SPY"}), timeframe=TimeFrame.Day,
-                           start=start.to_pydatetime(), end=end.to_pydatetime(), adjustment=Adjustment.ALL)
-    df = client().get_stock_bars(req).df.reset_index()
-    closes = df.pivot(index="timestamp", columns="symbol", values="close").tail(PEER_DAYS)
+    from backend.engine.watchlist_check import daily_bars
+    df = daily_bars(symbols, PEER_DAYS, end)
+    closes = df.pivot(index="timestamp", columns="symbol", values="close").sort_index().tail(PEER_DAYS)
     _live_peers = peers_from_closes(closes)
     pairs = sum(len(v) for v in _live_peers.values()) // 2
     log.info("peers: %d pairs among %d tickers (correlation beyond the market >= %.2f)", pairs, len(symbols), PEER_AT)
@@ -138,6 +131,8 @@ def compute_peers(symbols: list, end: pd.Timestamp = None) -> dict:
         if p:
             log.info("  %-5s %s", s, ", ".join(f"{k} {v:.2f}" for k, v in p.items()))
     return _live_peers
+
+
 LEVELS = ((0.6, "strong"), (0.35, "moderate"), (0.15, "weak"))
 # From 2026-11-30: only moderate or strong news steers a signal; weak readings are noise (on 2026-11-27 a
 # Ford product launch read -0.29 and a Home Depot insider sale -0.16). They are still shown.
@@ -520,17 +515,34 @@ def adjust(sig: dict, table: pd.DataFrame) -> dict:
             "peer": peer, "peer_headline": peer_headline}
 
 
-def steer_value(table: pd.DataFrame, sym: str) -> float:
-    """How strongly a ticker's news pushes, signed (+ good news, - bad): its score if at least moderate,
-    halved unless the ticker has major news. The engine multiplies it by a setup's direction."""
+def own_value(table: pd.DataFrame, sym: str) -> float:
+    """How strongly the ticker's own news pushes, signed (+ good news, - bad): its score if at least
+    moderate, a third (MINOR_WEIGHT) unless the ticker has major news. This is what its reasons describe."""
     if table is None or not len(table) or sym not in table.index:
         return 0.0
     major = "major" in table.columns and float(table.at[sym, "major"]) >= MAJOR_AT
-    own = acting(float(table.at[sym, "score"])) * (1.0 if major else MINOR_WEIGHT)
+    return acting(float(table.at[sym, "score"])) * (1.0 if major else MINOR_WEIGHT)
+
+
+def steer_value(table: pd.DataFrame, sym: str) -> float:
+    """Own news plus a peer's major news (PEER_WEIGHT x correlation). The engine multiplies it by a
+    setup's direction."""
+    if table is None or not len(table) or sym not in table.index:
+        return 0.0
+    v = own_value(table, sym)
     peer, _ = peer_of(table, sym)
     if PEER_WEIGHT and peer:
-        own += PEER_WEIGHT * peers_of(sym).get(peer, 0.0) * acting(float(table.at[peer, "score"]))
-    return float(np.clip(own, -1.0, 1.0))
+        v += PEER_WEIGHT * peers_of(sym).get(peer, 0.0) * acting(float(table.at[peer, "score"]))
+    return float(np.clip(v, -1.0, 1.0))
+
+
+def site_value(current: dict, sym: str) -> float:
+    """The site's version (backend/api/main.py, news_feed scores without a major reading): the ticker's own
+    news plus its strongest-pushing peer's at PEER_WEIGHT x correlation."""
+    own = acting(float(current.get(sym, 0.0)))
+    push = max((PEER_WEIGHT * rho * acting(float(current.get(p, 0.0))) for p, rho in peers_of(sym).items()),
+               key=abs, default=0.0)
+    return float(np.clip(own + push, -1.0, 1.0))
 
 
 def code(a: float, major: bool = False, peer: bool = False) -> str:

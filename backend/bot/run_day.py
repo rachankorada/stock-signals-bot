@@ -158,6 +158,7 @@ def run(until: str = None):
             log.warning("news: overnight headlines not all read by %s ET; trading starts, reading continues",
                         f"{ready_by:%H:%M}")
     engine.news_score = lambda sym: news_bot.steer_value(current["table"], sym)
+    engine.news_own = lambda sym: news_bot.own_value(current["table"], sym)
 
     done = {"scan": prep is None or not INPLAY_ON, "window": False, "cancel": False, "flatten": False}
     while True:

@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 import pandas as pd
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+import threading
+
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -107,8 +109,13 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(runner.run()) if live else None
     # The news scorer runs around the clock, market open or not
     news_feed = NewsFeed(hub.dispatch_news)
-    from backend.bot.news_bot import acting
-    engine.news_score = lambda sym: acting(news_feed.current.get(sym, 0.0))   # news moves signal confidence
+    from backend.bot.news_bot import acting, site_value
+    # News moves signal confidence: the ticker's own news, plus a little of its peers' (stocks that trade
+    # with it, worked out from every subscriber's tickers). Only the ticker's own news is named in reasons.
+    engine.news_score = lambda sym: site_value(news_feed.current, sym)
+    engine.news_own = lambda sym: acting(news_feed.current.get(sym, 0.0))
+    if live:
+        threading.Thread(target=refresh_peers, daemon=True).start()
     news_task = asyncio.create_task(news_feed.run()) if os.environ.get("NEWS", "on") != "off" else None
     yield
     for t in (task, news_task):
@@ -214,13 +221,52 @@ def user_symbols(user_id: int, enabled_only=False) -> list:
     return db.query(sql + " ORDER BY symbol", (user_id,))
 
 
+def refresh_peers():
+    """Peers among every ticker any subscriber follows (news_bot.compute_peers), for the news effect."""
+    from backend.bot import news_bot
+    try:
+        news_bot.compute_peers(db.watched_symbols())
+    except Exception as exc:
+        log.warning("peers not refreshed: %s", str(exc)[:200])
+
+
+def check_user_list(user_id: int) -> dict:
+    """Check a subscriber's list (backend/engine/watchlist_check.py) and keep the result for the app."""
+    from backend.engine.watchlist_check import check_list
+    symbols = [r["symbol"] for r in user_symbols(user_id)]
+    result = check_list(symbols) if symbols else {"tickers": {}, "groups": []}
+    db.kv_set(f"list_check:{user_id}", json.dumps(result))
+    return result
+
+
+def after_list_change(user_id: int):
+    """Run in the background whenever a subscriber changes their list."""
+    try:
+        check_user_list(user_id)
+    except Exception as exc:
+        log.warning("list check for user %s failed: %s", user_id, str(exc)[:200])
+    refresh_peers()
+
+
+def stored_check(user_id: int):
+    raw = db.kv_get(f"list_check:{user_id}")
+    return json.loads(raw) if raw else None
+
+
 @app.get("/api/watchlist")
 def get_watchlist(user=Depends(current_user)):
     return {"items": user_symbols(user["id"]), "max": config.MAX_WATCHLIST_PER_USER}
 
 
+@app.get("/api/watchlist/check")
+def get_list_check(user=Depends(current_user)):
+    """The automatic check of this subscriber's list: peers, groups that move together, overlap
+    (multicollinearity), beta, volatility, liquidity and history per ticker."""
+    return stored_check(user["id"]) or check_user_list(user["id"])
+
+
 @app.post("/api/watchlist")
-def add_symbol(body: SymbolBody, user=Depends(current_user)):
+def add_symbol(body: SymbolBody, background: BackgroundTasks, user=Depends(current_user)):
     symbol = body.symbol.strip().upper()
     if not symbol or not symbol.replace(".", "").isalnum() or len(symbol) > 8:
         raise HTTPException(400, "Enter a ticker symbol such as AAPL.")
@@ -239,6 +285,7 @@ def add_symbol(body: SymbolBody, user=Depends(current_user)):
     if not asset.tradable or str(asset.asset_class.value) != "us_equity":
         raise HTTPException(400, f"{symbol} is not a tradable US stock or ETF.")
     db.execute("INSERT INTO watchlist (user_id, symbol, enabled) VALUES (?, ?, 1)", (user["id"], symbol))
+    background.add_task(after_list_change, user["id"])
     return {"symbol": symbol, "enabled": 1, "name": asset.name}
 
 
@@ -250,8 +297,9 @@ def toggle_symbol(symbol: str, body: EnabledBody, user=Depends(current_user)):
 
 
 @app.delete("/api/watchlist/{symbol}")
-def remove_symbol(symbol: str, user=Depends(current_user)):
+def remove_symbol(symbol: str, background: BackgroundTasks, user=Depends(current_user)):
     db.execute("DELETE FROM watchlist WHERE user_id = ? AND symbol = ?", (user["id"], symbol.upper()))
+    background.add_task(after_list_change, user["id"])
     return {"ok": True}
 
 

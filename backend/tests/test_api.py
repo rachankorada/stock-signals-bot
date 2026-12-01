@@ -99,3 +99,15 @@ def test_stats_after_results(client):
         db.update_signal(sig["id"], status=status, result_r=result)
     stats = client.get("/api/stats", headers=auth).json()
     assert stats["trades"] == 2 and stats["win_rate"] == 0.5 and stats["total_r"] == 0.44
+
+
+def test_list_check_is_per_user(client, monkeypatch):
+    from backend.engine import watchlist_check
+    monkeypatch.setattr(watchlist_check, "check_list", lambda symbols: {"tickers": {s: {} for s in symbols}, "groups": []})
+    a, b = sign_up(client, "a@example.test"), sign_up(client, "b@example.test")
+    watch("a@example.test", "XOM")
+    watch("a@example.test", "CVX")
+    watch("b@example.test", "AAPL")
+    assert sorted(client.get("/api/watchlist/check", headers=a).json()["tickers"]) == ["CVX", "XOM"]
+    assert sorted(client.get("/api/watchlist/check", headers=b).json()["tickers"]) == ["AAPL"]
+    assert client.get("/api/watchlist/check").status_code == 401

@@ -92,6 +92,7 @@ class Engine:
     def __init__(self, pool=None):
         self.pool = pool  # optional process pool; scans run inline without one
         self.news_score = None   # optional callable(symbol) -> news score in [-1, 1]; moves confidence
+        self.news_own = None     # optional callable(symbol) -> the ticker's own news only; what its reasons show
         self.bars: dict[str, pd.DataFrame] = {}
         self.models: dict[int, tuple] = {}
         self.last_scan: str | None = None
@@ -175,6 +176,7 @@ class Engine:
         ds["n_agree"] = setups.groupby("direction")["strategy"].transform("count").to_numpy()
         conf = model.predict(ds)
         news = float(self.news_score(sym) or 0.0) if self.news_score else 0.0
+        own_news = float(self.news_own(sym) or 0.0) if self.news_own else news   # peers' news is not named
         from backend.bot.news_bot import STEER
         if news and STEER:   # news with a setup raises its confidence, against it lowers it (news_bot)
             from backend.bot.news_bot import CONF_STEP
@@ -212,7 +214,7 @@ class Engine:
             "stop": round(float(stop[pick]), 4), "tp1": round(float(tp1[pick]), 4),
             "tp2": round(float(tp2[pick]), 4), "risk": round(r, 4), "cost_r": round(float(cost_r[pick]), 4),
             "confidence": round(float(conf[pick]), 2),
-            "reasons": describe(last, direction) + news_reason(news, direction),
+            "reasons": describe(last, direction) + news_reason(own_news, direction),
             "history": meta.get("history", {}).get(strategy, {}), "validated": int(bool(validated[pick])),
             "status": "active", "created_at": iso(now), "expires_at": iso(expires), "checked_until": iso(now),
         }
