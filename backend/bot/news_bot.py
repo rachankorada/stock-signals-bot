@@ -31,9 +31,9 @@ only take risk away (from 2026-11-27):
 From 2026-12-01 news steers trades both ways, at the user's request ("news should drive bigger and
 better trades"). A ticker's news counts when its score is at least moderate (|score| >= 0.35); major news
 counts fully, other news a third (w = 1 or 1/3, MINOR_WEIGHT). With a = trade direction x score x w, from -1 (against) to +1 (with):
-    confidence        + 0.10 * a      (with the trade up, against it down; this can decide which setup,
+    confidence        + 0.05 * a      (with the trade up, against it down; this can decide which setup,
                                        long or short, is posted, and whether it reaches the 45% bar)
-    trade size        1 + a, from 0.5x to 2x (still at most 20% of the account)
+    trade size        not changed by news (always 1x, SIZE_STEP = 0)
     skip              major news strongly against the trade (a <= -0.6): not traded
 Backtests did NOT support this (2026-11-23 news tests; 2026-12-01 news_risk.py: on big news, signals with
 the news against them did better than those with it), so every trade records its news reading and the
@@ -67,8 +67,8 @@ log = logging.getLogger("news")
 # so it may only take risk away, never add it.
 STEER = True            # from 2026-12-01 (user's choice): news moves confidence and size both ways
 STEER_BOTH_FROM = "2026-12-01"
-CONF_STEP = 0.10        # confidence change at full agreement / disagreement
-SIZE_STEP = 1.0         # size change per unit of agreement
+CONF_STEP = 0.05        # confidence change at full agreement / disagreement (major news; minor a third). 0.10 on 12-01's first draft, 0.05 from the user on 12-01
+SIZE_STEP = 0.0         # news does not change size (user, 12-01): every trade 1x
 SIZE_MIN, SIZE_MAX = 0.5, 2.0
 MINOR_WEIGHT = 1 / 3    # from 2026-12-01 (user): news that is not major counts a third (to be tuned)
 SKIP_AT = -0.6          # major news this strongly against the trade: skipped
