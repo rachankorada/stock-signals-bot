@@ -130,6 +130,8 @@ def run(until: str = None):
     news_since = guarded("news window", news_bot.window_start, trading, today) or opens - pd.Timedelta(hours=17, minutes=30)
     reads = DIR / f"news_reads_{today:%Y-%m-%d}.json"
     guarded("earlier news readings", news_bot.load_reads, reads)
+    guarded("company names", news_bot.load_names, trading, symbols)
+    guarded("peers", news_bot.compute_peers, symbols)   # on failure the research list (news_bot.PEERS) is used
     current = {"table": None, "thread": None}
 
     def read_news(title):

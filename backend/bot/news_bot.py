@@ -91,6 +91,53 @@ PEERS = {
     "NEE": {"O": 0.43, "KO": 0.37}, "O": {"KO": 0.45, "NEE": 0.43, "MO": 0.36},
 }
 PEER_WEIGHT = 0.0       # share of a peer's major news that steers a ticker (x correlation); 0 = flag only
+PEER_AT = 0.35          # correlation from which two tickers are peers
+PEER_DAYS = 500         # sessions of daily bars the live correlation uses
+PEER_MAX = 3            # peers kept per ticker
+# The list above is from the research data. Subscribers add their own tickers, so the bot (and later the
+# site) works the peers out each day for whatever tickers it follows (compute_peers); PEERS is the fallback.
+_live_peers = None
+
+
+def peers_of(sym: str) -> dict:
+    return (_live_peers if _live_peers is not None else PEERS).get(sym, {})
+
+
+def peers_from_closes(closes: pd.DataFrame, market: str = "SPY") -> dict:
+    """{ticker: {peer: correlation}} from daily closes (one column per ticker, plus the market): the
+    correlation of daily returns beyond beta x the market's, as in backend/research/news_peers.py."""
+    r = closes.sort_index().pct_change()
+    m = r.pop(market)
+    beta = (r.rolling(60).cov(m) / m.rolling(60).var().to_numpy()[:, None]).shift(1).clip(0.3, 3).fillna(1.0)
+    ab = (r - beta.mul(m, axis=0)).iloc[61:]
+    c = ab.corr(min_periods=150)
+    out = {}
+    for s in c.columns:
+        x = c[s].drop(s).dropna().sort_values(ascending=False)
+        out[s] = {k: round(float(v), 2) for k, v in x[x >= PEER_AT].head(PEER_MAX).items()}
+    return out
+
+
+def compute_peers(symbols: list, end: pd.Timestamp = None) -> dict:
+    """Peers among `symbols` from about two years of daily bars (Alpaca, free). Sets the live peer list."""
+    global _live_peers
+    from alpaca.data.enums import Adjustment
+    from alpaca.data.requests import StockBarsRequest
+    from alpaca.data.timeframe import TimeFrame
+    from backend.data.alpaca_data import client
+    end = (end or pd.Timestamp.now(tz=ET)).normalize()   # yesterday's close and before
+    start = end - pd.Timedelta(days=int(PEER_DAYS * 1.5))
+    req = StockBarsRequest(symbol_or_symbols=sorted(set(symbols) | {"SPY"}), timeframe=TimeFrame.Day,
+                           start=start.to_pydatetime(), end=end.to_pydatetime(), adjustment=Adjustment.ALL)
+    df = client().get_stock_bars(req).df.reset_index()
+    closes = df.pivot(index="timestamp", columns="symbol", values="close").tail(PEER_DAYS)
+    _live_peers = peers_from_closes(closes)
+    pairs = sum(len(v) for v in _live_peers.values()) // 2
+    log.info("peers: %d pairs among %d tickers (correlation beyond the market >= %.2f)", pairs, len(symbols), PEER_AT)
+    for s, p in _live_peers.items():
+        if p:
+            log.info("  %-5s %s", s, ", ".join(f"{k} {v:.2f}" for k, v in p.items()))
+    return _live_peers
 LEVELS = ((0.6, "strong"), (0.35, "moderate"), (0.15, "weak"))
 # From 2026-11-30: only moderate or strong news steers a signal; weak readings are noise (on 2026-11-27 a
 # Ford product launch read -0.29 and a Home Depot insider sale -0.16). They are still shown.
@@ -179,12 +226,50 @@ COMPANY_NAMES = {
     "O": ["realty income"],
 }
 _name_rx = {}
+# Subscribers add their own tickers, so any ticker must work: its company name comes from Alpaca's asset
+# list (load_names), with legal words dropped ("Costco Wholesale Corporation Common Stock" -> "costco
+# wholesale", "costco"). The hand lists above add brands and leaders for the bot's own tickers.
+_auto_names = {}
+_LEGAL = re.compile(r"\b(?:common stock|(?:subordinate |multiple )?voting shares?|ordinary shares?|class [a-c]|series [a-c]|american depositary shares?|"
+                    r"depositary shares?|ads|adr|incorporated|inc|corporation|corp|company|co|ltd|limited|plc|"
+                    r"holdings?|group|n\.?v|s\.?a|ag|se|lp|l\.p|the|\(the\)|new)\b\.?", re.I)
+_GENERIC = {"american", "united", "first", "general", "international", "national", "global", "advanced", "bank",
+            "energy", "financial", "capital", "technologies", "technology", "systems", "industries", "realty",
+            "pharmaceuticals", "therapeutics", "entertainment", "communications", "resources", "services",
+            "brands", "health", "income", "market", "data", "digital", "royal", "western", "southern", "northern",
+            "eastern", "pacific", "atlantic", "home", "public", "applied", "integrated", "medical", "life"}
+
+
+def name_words(asset_name: str) -> list:
+    """Words a headline about this company would use: the cleaned name and, if distinctive, its first word."""
+    n = _LEGAL.sub(" ", re.sub(r"[,()]", " ", asset_name or "")).lower()
+    n = re.sub(r"\s+", " ", n).strip(" .&-")
+    if not n:
+        return []
+    words = [n]
+    first = n.split()[0]
+    if first != n and len(first) >= 4 and first not in _GENERIC:
+        words.append(first)
+    return words
+
+
+def load_names(trading, symbols):
+    """Company names of tickers without a hand list, from Alpaca's asset list (one call per new ticker)."""
+    for sym in symbols:
+        if sym in _auto_names:
+            continue
+        try:
+            _auto_names[sym] = name_words(trading.get_asset(sym).name)
+        except Exception as exc:
+            log.warning("%s: company name not found (%s); its headlines are not checked", sym, str(exc)[:80])
+            _auto_names[sym] = []
+        _name_rx.pop(sym, None)
 
 
 def names_company(sym: str, headline: str) -> bool:
     """Does the headline name this ticker's company (or its ticker, a brand or a leader)? Tickers
-    not in COMPANY_NAMES are given the benefit of the doubt."""
-    words = COMPANY_NAMES.get(sym)
+    whose names are not known are given the benefit of the doubt."""
+    words = list(dict.fromkeys(COMPANY_NAMES.get(sym, []) + _auto_names.get(sym, [])))
     if not words:
         return True
     if sym not in _name_rx:
@@ -405,7 +490,7 @@ def add_peers(table: pd.DataFrame) -> pd.DataFrame:
     if "major" not in table.columns:
         return table
     for sym in table.index:
-        near = PEERS.get(sym, {})
+        near = peers_of(sym)
         for p in sorted(near, key=near.get, reverse=True):
             if p in table.index and float(table.at[p, "major"]) >= MAJOR_AT:
                 table.at[sym, "peer"], table.at[sym, "peer_headline"] = p, table.at[p, "major_headline"]
@@ -444,7 +529,7 @@ def steer_value(table: pd.DataFrame, sym: str) -> float:
     own = acting(float(table.at[sym, "score"])) * (1.0 if major else MINOR_WEIGHT)
     peer, _ = peer_of(table, sym)
     if PEER_WEIGHT and peer:
-        own += PEER_WEIGHT * PEERS[sym][peer] * acting(float(table.at[peer, "score"]))
+        own += PEER_WEIGHT * peers_of(sym).get(peer, 0.0) * acting(float(table.at[peer, "score"]))
     return float(np.clip(own, -1.0, 1.0))
 
 
@@ -498,7 +583,7 @@ def show(table: pd.DataFrame, title: str):
     if "peer" in table.columns:
         for sym, r in table[table["peer"] != ""].iterrows():
             log.info("  PEER  %-5s major news on %s (correlation %.2f): %s", sym, r["peer"],
-                     PEERS[sym][r["peer"]], r["peer_headline"])
+                     peers_of(sym).get(r["peer"], 0.0), r["peer_headline"])
 
 
 if __name__ == "__main__":
@@ -508,4 +593,6 @@ if __name__ == "__main__":
     from backend.bot.signal_bot import trading_client
     t = trading_client()
     today = pd.Timestamp.now(tz=ET).tz_localize(None).normalize()
+    load_names(t, config.BOT_TICKERS)
+    compute_peers(config.BOT_TICKERS)
     show(scores(config.BOT_TICKERS, window_start(t, today)), "news since the last close")
