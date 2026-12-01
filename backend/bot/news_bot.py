@@ -61,11 +61,9 @@ from backend.features.news import NEGATIVE, POSITIVE
 
 log = logging.getLogger("news")
 
-# Protective only, from 2026-11-27: news against a trade lowers its confidence and cuts its size; news
-# with a trade changes nothing. Our news model has not shown it can tell good news from bad (held-out
-# tests, and on 2026-11-25 it read "insider stock sales" as positive and made a losing trade 1.26x),
-# so it may only take risk away, never add it.
-STEER = True            # from 2026-12-01 (user's choice): news moves confidence and size both ways
+# 2026-11-27..30 news was protective only (it could lower confidence and size). From 2026-12-01, at the
+# user's request, it moves confidence both ways; size is not touched (see the docstring).
+STEER = True            # from 2026-12-01 (user's choice): news moves confidence both ways
 STEER_BOTH_FROM = "2026-12-01"
 CONF_STEP = 0.05        # confidence change at full agreement / disagreement (major news; minor a third). 0.10 on 12-01's first draft, 0.05 from the user on 12-01
 SIZE_STEP = 0.0         # news does not change size (user, 12-01): every trade 1x

@@ -138,6 +138,7 @@ jobs:
           key: ollama-qwen2.5-7b-v1
       - name: News language model (Ollama, Qwen 2.5 7B)
         continue-on-error: true
+        timeout-minutes: 15   # never hold up the trading step
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           sudo systemctl stop ollama 2>/dev/null || true
@@ -204,6 +205,7 @@ jobs:
           key: ollama-qwen2.5-7b-v1
       - name: News language model (Ollama, Qwen 2.5 7B)
         continue-on-error: true
+        timeout-minutes: 15   # never hold up the trading step
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           sudo systemctl stop ollama 2>/dev/null || true

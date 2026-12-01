@@ -123,9 +123,10 @@ def run(until: str = None):
     log.info("signal engine ready: %d tickers, models for %s", len(symbols), sorted(engine.models))
 
     # News since the last close, read before the open and again every 15 minutes. It is recorded with each
-    # trade and moves confidence and size both ways (news_bot.STEER). The local language model can
-    # take seconds per headline, so once the market is open news is read in a background thread and the
-    # minute loop never waits for it; the day's readings are kept in a file for the afternoon job.
+    # trade and moves confidence both ways (news_bot.STEER; size stays 1x). The local language model can
+    # take seconds per headline, so news is read in a background thread: before the open the bot waits for
+    # it until two minutes before the bell, after that the minute loop never waits for it. The day's
+    # readings are kept in a file for the afternoon job.
     news_since = guarded("news window", news_bot.window_start, trading, today) or opens - pd.Timedelta(hours=17, minutes=30)
     reads = DIR / f"news_reads_{today:%Y-%m-%d}.json"
     guarded("earlier news readings", news_bot.load_reads, reads)
@@ -147,10 +148,13 @@ def run(until: str = None):
         current["thread"] = threading.Thread(target=read_news, args=(title,), daemon=True)
         current["thread"].start()
 
-    if now() < opens - timedelta(minutes=2):
-        read_news("news since the last close")
-    else:
-        read_news_later("news since the last close")
+    read_news_later("news since the last close")
+    ready_by = opens - timedelta(minutes=2)
+    if now() < ready_by:
+        current["thread"].join(timeout=(ready_by - now()).total_seconds())
+        if current["thread"].is_alive():
+            log.warning("news: overnight headlines not all read by %s ET; trading starts, reading continues",
+                        f"{ready_by:%H:%M}")
     engine.news_score = lambda sym: news_bot.steer_value(current["table"], sym)
 
     done = {"scan": prep is None or not INPLAY_ON, "window": False, "cancel": False, "flatten": False}
