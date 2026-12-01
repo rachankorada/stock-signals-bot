@@ -91,6 +91,7 @@ _major = {}              # (article id, ticker) -> probability the headline is m
 # ---- the local language model reader ----------------------------------------------------------------
 LLM_MODEL = os.environ.get("NEWS_LLM", "qwen2.5:7b")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+LLM_THREADS = int(os.environ.get("NEWS_LLM_THREADS", "0"))   # 0 = Ollama's choice; the runner leaves CPU for signals
 MAJOR_AT = 0.5           # major probability from which a headline counts as major news
 _llm = None              # True once the model answered, False when it is not available
 SYSTEM = "You are a careful equity analyst."
@@ -110,7 +111,7 @@ def _ask(prompt: str, words: tuple) -> dict:
     """Probability of each one-word answer, read from the model's first output token."""
     import requests
     body = {"model": LLM_MODEL, "stream": False, "logprobs": True, "top_logprobs": 20, "keep_alive": "60m",
-            "options": {"num_predict": 1, "temperature": 0},
+            "options": {"num_predict": 1, "temperature": 0, **({"num_thread": LLM_THREADS} if LLM_THREADS else {})},
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
     r = requests.post(OLLAMA_URL + "/api/chat", json=body, timeout=300)
     r.raise_for_status()

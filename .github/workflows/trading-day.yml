@@ -43,6 +43,8 @@ env:
   ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
   DATA_DIR: ${{ github.workspace }}/botdata
   ALLOW_UNVALIDATED: "true"   # the signal models have not passed validation; follow their signals anyway
+  NEWS_LLM: "qwen2.5:7b"      # local news reader (Ollama); the bot falls back to its older reader without it
+  NEWS_LLM_THREADS: "2"       # of the runner's 4 cores, so news reading never slows the signal checks
   MAX_STACKED_SIGNALS: "1"    # up to three open signals per ticker and timeframe, same direction only
 
 jobs:
