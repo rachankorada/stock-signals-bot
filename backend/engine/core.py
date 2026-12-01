@@ -176,10 +176,9 @@ class Engine:
         conf = model.predict(ds)
         news = float(self.news_score(sym) or 0.0) if self.news_score else 0.0
         from backend.bot.news_bot import STEER
-        if news and STEER:   # news against a setup lowers its confidence; news with it changes nothing (news_bot)
-            from backend.bot.news_bot import CONF_STEP, acting
-            news = acting(news)
-            conf = conf + CONF_STEP * np.minimum(d * news, 0.0)
+        if news and STEER:   # news with a setup raises its confidence, against it lowers it (news_bot)
+            from backend.bot.news_bot import CONF_STEP
+            conf = conf + CONF_STEP * d * news
         conf = np.round(conf, 2)   # whole percent: what is shown is what the threshold sees
 
         # A setup is validated when its timeframe and strategy passed the go-live gate

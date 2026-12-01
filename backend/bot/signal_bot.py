@@ -99,6 +99,10 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
     if sig["timeframe"] not in config.BOT_TIMEFRAMES:
         return
     adj = news_bot.adjust(sig, news)
+    if adj["skip"]:
+        log.info("signal %s %s: major news strongly against the trade (%+.2f), skipped: %s", sig["id"], sym,
+                 adj["agreement"], adj["major_headline"])
+        return
     base = shares(sig["risk"], sig["entry"], equity, MAX_POSITION_FRAC, one_share_up_to=0.25)
     qty = int(base * adj["size"]) if base >= 1 else base
     qty = min(qty, int(MAX_POSITION_FRAC * 2 * equity / sig["entry"])) if base >= 1 else qty   # 2x size: at most 20% of the account
@@ -354,8 +358,7 @@ def day_trades(trading: TradingClient, today: pd.Timestamp, open_too: bool = Fal
         pnl = d * (exit_px - entry) * qty
         a = ids["news"]
         # sizes up to 2x were allowed before news became protective only
-        size = (news_bot.size_for(a, 2.0 if today < pd.Timestamp("2026-11-27") else news_bot.SIZE_MAX)
-                if a is not None and today < pd.Timestamp(news_bot.STEER_OFF_FROM) else 1.0)
+        size = news_bot.size_on(a, today)
         rows.append({"day": f"{today:%Y-%m-%d}", "signal": ids["signal"], "symbol": o.symbol, "timeframe": ids["timeframe"],
                      "direction": d, "qty": qty, "entry_time": pd.Timestamp(o.filled_at).tz_convert(ET).strftime("%H:%M:%S"),
                      "entry": round(entry, 4), "exit": round(exit_px, 4), "how": how, "pnl": round(pnl, 2),

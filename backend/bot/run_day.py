@@ -123,7 +123,7 @@ def run(until: str = None):
     log.info("signal engine ready: %d tickers, models for %s", len(symbols), sorted(engine.models))
 
     # News since the last close, read before the open and again every 15 minutes. It is recorded with each
-    # trade (and shown with each signal) but steers nothing (news_bot.STEER). The local language model can
+    # trade and moves confidence and size both ways (news_bot.STEER). The local language model can
     # take seconds per headline, so once the market is open news is read in a background thread and the
     # minute loop never waits for it; the day's readings are kept in a file for the afternoon job.
     news_since = guarded("news window", news_bot.window_start, trading, today) or opens - pd.Timedelta(hours=17, minutes=30)
@@ -151,8 +151,7 @@ def run(until: str = None):
         read_news("news since the last close")
     else:
         read_news_later("news since the last close")
-    engine.news_score = lambda sym: (float(current["table"]["score"].get(sym, 0.0))
-                                     if current["table"] is not None else 0.0)
+    engine.news_score = lambda sym: news_bot.steer_value(current["table"], sym)
 
     done = {"scan": prep is None or not INPLAY_ON, "window": False, "cancel": False, "flatten": False}
     while True:

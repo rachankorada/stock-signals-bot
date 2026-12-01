@@ -28,10 +28,16 @@ only take risk away (from 2026-11-27):
     trade size        1 + min(a, 0), at least 0.25x; never above 1x
     caution           news against the trade (a <= -0.4): 0.25x, almost sitting it out
 
-From 2026-12-02 news no longer steers anything (STEER = False): on 87,989 headlines read by gemma3:12b,
-signals with big news against them did better than those with big news behind them, in both test periods
-(backend/research/news_risk.py), so the protective cut had no support. News is still read, logged and
-recorded in each order id, so its effect can be checked later.
+From 2026-12-01 news steers trades both ways, at the user's request ("news should drive bigger and
+better trades"). A ticker's news counts when its score is at least moderate (|score| >= 0.35); major news
+counts fully, other news half (w). With a = trade direction x score x w, from -1 (against) to +1 (with):
+    confidence        + 0.10 * a      (with the trade up, against it down; this can decide which setup,
+                                       long or short, is posted, and whether it reaches the 45% bar)
+    trade size        1 + a, from 0.5x to 2x (still at most 20% of the account)
+    skip              major news strongly against the trade (a <= -0.6): not traded
+Backtests did NOT support this (2026-11-23 news tests; 2026-12-01 news_risk.py: on big news, signals with
+the news against them did better than those with it), so every trade records its news reading and the
+report shows the P&L with and without the news changes.
 
 The backtest found news did not improve the signals (2026-11-23). Every trade carries its news
 reading in its order id; the report shows results with and without the news adjustments.
@@ -59,13 +65,15 @@ log = logging.getLogger("news")
 # with a trade changes nothing. Our news model has not shown it can tell good news from bad (held-out
 # tests, and on 2026-11-25 it read "insider stock sales" as positive and made a losing trade 1.26x),
 # so it may only take risk away, never add it.
-STEER = False           # from 2026-12-02 (user's choice): news is shown and recorded but changes no signal or size
-STEER_OFF_FROM = "2026-12-02"
-CONF_STEP = 0.15        # confidence cut at full disagreement: decides which setups are posted
-SIZE_STEP = 1.0         # size cut per unit of disagreement
-SIZE_MIN, SIZE_MAX = 0.25, 1.0
-CAUTION_AT = -0.4       # this much against the trade: cut to CAUTION_SIZE
-CAUTION_SIZE = 0.25
+STEER = True            # from 2026-12-01 (user's choice): news moves confidence and size both ways
+STEER_BOTH_FROM = "2026-12-01"
+CONF_STEP = 0.10        # confidence change at full agreement / disagreement
+SIZE_STEP = 1.0         # size change per unit of agreement
+SIZE_MIN, SIZE_MAX = 0.5, 2.0
+MINOR_WEIGHT = 0.5      # news that is not major counts half
+SKIP_AT = -0.6          # major news this strongly against the trade: skipped
+# The protective rule of 2026-11-27..30 (kept to value those days' trades in the report)
+OLD_SIZE_MIN, OLD_SIZE_MAX, CAUTION_AT, CAUTION_SIZE = 0.25, 1.0, -0.4, 0.25
 LEVELS = ((0.6, "strong"), (0.35, "moderate"), (0.15, "weak"))
 # From 2026-11-30: only moderate or strong news steers a signal; weak readings are noise (on 2026-11-27 a
 # Ford product launch read -0.29 and a Home Depot insider sale -0.16). They are still shown.
@@ -313,11 +321,21 @@ def adjust(sig: dict, table: pd.DataFrame) -> dict:
     have = table is not None and len(table) > 0 and sig["symbol"] in table.index
     score = float(table.at[sig["symbol"], "score"]) if have else 0.0
     major = bool(have and "major" in table.columns and float(table.at[sig["symbol"], "major"]) >= MAJOR_AT)
-    a = sig["direction"] * acting(score)
-    # the engine has already moved the signal's confidence by the news (Engine.news_score)
+    a = sig["direction"] * steer_value(table, sig["symbol"])
+    # the engine has already moved the signal's confidence by the news (Engine.news_score = steer_value)
     return {"score": score, "agreement": a, "strength": strength(score), "size": size_for(a) if STEER else 1.0,
+            "skip": bool(STEER and major and a <= SKIP_AT),
             "confidence": float(sig.get("confidence", 0)), "major": major,
             "major_headline": str(table.at[sig["symbol"], "major_headline"]) if major else ""}
+
+
+def steer_value(table: pd.DataFrame, sym: str) -> float:
+    """How strongly a ticker's news pushes, signed (+ good news, - bad): its score if at least moderate,
+    halved unless the ticker has major news. The engine multiplies it by a setup's direction."""
+    if table is None or not len(table) or sym not in table.index:
+        return 0.0
+    major = "major" in table.columns and float(table.at[sym, "major"]) >= MAJOR_AT
+    return acting(float(table.at[sym, "score"])) * (1.0 if major else MINOR_WEIGHT)
 
 
 def code(a: float, major: bool = False) -> str:
@@ -336,9 +354,20 @@ def is_major_code(c: str) -> bool:
     return c[:1].isupper()
 
 
-def size_for(a: float, size_max: float = None) -> float:
-    top = SIZE_MAX if size_max is None else size_max
-    return CAUTION_SIZE if a <= CAUTION_AT else float(np.clip(1 + SIZE_STEP * a, SIZE_MIN, top))
+def size_for(a: float) -> float:
+    """Trade size from news agreement (current rule)."""
+    return float(np.clip(1 + SIZE_STEP * a, SIZE_MIN, SIZE_MAX))
+
+
+def size_on(a: float, day: pd.Timestamp) -> float:
+    """The size the news rule of that day gave (for valuing past trades in the report)."""
+    if a is None or day < pd.Timestamp("2026-11-24"):
+        return 1.0
+    if day < pd.Timestamp("2026-11-27"):    # both ways, up to 2x
+        return CAUTION_SIZE if a <= CAUTION_AT else float(np.clip(1 + a, OLD_SIZE_MIN, 2.0))
+    if day < pd.Timestamp(STEER_BOTH_FROM):  # protective only
+        return CAUTION_SIZE if a <= CAUTION_AT else float(np.clip(1 + a, OLD_SIZE_MIN, OLD_SIZE_MAX))
+    return size_for(a)
 
 
 def show(table: pd.DataFrame, title: str):
