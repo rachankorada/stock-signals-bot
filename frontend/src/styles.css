@@ -721,8 +721,13 @@ summary {
 .table-scroll {
   overflow-x: auto;
 }
+.list-check table {
+  min-width: 680px;   /* narrow screens scroll the table sideways instead of squeezing it */
+}
 .list-check tbody th {
   text-align: left;
+  color: var(--text);
+  font-weight: 700;
 }
 .note {
   display: block;

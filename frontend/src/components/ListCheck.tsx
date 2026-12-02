@@ -27,6 +27,7 @@ function notes(t: TickerCheck): { text: string; warn: boolean }[] {
   if (!t.enough_history) out.push({ text: "Too little price history for signals yet", warn: true });
   if (t.mostly_overlaps) out.push({ text: "Largely moves like others on your list", warn: true });
   if ((t.market_share ?? 0) >= 0.5) out.push({ text: "Mostly follows the overall market", warn: false });
+  if ((t.beta ?? 0) < 0) out.push({ text: "Lately tends to move against the overall market", warn: false });
   return out;
 }
 
