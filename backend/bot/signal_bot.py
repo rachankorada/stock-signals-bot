@@ -35,8 +35,11 @@ PREFIX = "sig"
 # Intended loss if a trade is stopped out, as a share of account equity (1% = $100 on a $10,000 account)
 RISK_FRAC = float(os.environ.get("BOT_RISK_FRAC", "0.01"))
 # Cap on one trade's size, as a share of account equity. Very tight stops would otherwise ask for huge
-# positions. At 10%, about ten trades can be open together alongside the stocks-in-play orders.
-MAX_POSITION_FRAC = float(os.environ.get("BOT_MAX_POSITION_FRAC", "0.10"))
+# positions, so in practice the cap sets the size (every trade on 2026-12-02 hit it). Raised from 10% to 15%
+# on 2026-12-02 (user) so the paper account better shows the strategy's wins and losses. The account has 2x
+# buying power and the stocks-in-play orders set aside up to 1x, leaving room for about six or seven
+# trades at once; an order beyond that is rejected and logged.
+MAX_POSITION_FRAC = float(os.environ.get("BOT_MAX_POSITION_FRAC", "0.15"))
 FIRST_DAY = "2026-11-20"
 ENTRY_CHASE_R = 0.25      # furthest past the signal price an entry may fill, in stop distances (as in the backtest)
 ENTRY_WAIT_S = 60         # an entry still unfilled after this long is cancelled
@@ -106,7 +109,7 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
         return
     base = shares(sig["risk"], sig["entry"], equity, MAX_POSITION_FRAC, one_share_up_to=0.25)
     qty = int(base * adj["size"]) if base >= 1 else base
-    qty = min(qty, int(MAX_POSITION_FRAC * 2 * equity / sig["entry"])) if base >= 1 else qty   # 2x size: at most 20% of the account
+    qty = min(qty, int(MAX_POSITION_FRAC * 2 * equity / sig["entry"])) if base >= 1 else qty   # 2x size: at most twice the cap
     if base >= 1 and qty < 1:
         qty = 1
     if qty < 1:
