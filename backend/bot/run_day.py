@@ -118,6 +118,16 @@ def run(until: str = None):
     # Signal follower: the site's own engine, with its open signals kept in a file
     db.connect(DIR / f"signals_{today:%Y-%m-%d}.db")
     engine = Engine(make_pool())
+    # From 2026-12-04 (user): only momentum breakouts, and only where trading costs are at most 0.05R. In the
+    # 3-year backtest every other setup lost about 0.05R a trade (no better than taking every setup with no
+    # model); momentum breakouts at 45%+ confidence made +0.10R (2023-mid 2026) and +0.06R (last six months),
+    # +0.12R / +0.08R with the cost limit, about 0.7 trades a day. Picked from 8 setups, so it may be luck:
+    # this is a forward test. Settings: BOT_STRATEGIES (comma-separated, "all" for every setup), BOT_MAX_COST_R.
+    picked = os.environ.get("BOT_STRATEGIES", "momentum_breakout")
+    engine.strategies = None if picked == "all" else {s.strip() for s in picked.split(",") if s.strip()}
+    engine.max_cost_r = float(os.environ.get("BOT_MAX_COST_R", "0.05")) or None
+    log.info("signal follower: %s, trading cost at most %s R",
+             "every setup" if engine.strategies is None else ", ".join(sorted(engine.strategies)), engine.max_cost_r)
     live = LiveRunner(engine, None)
     symbols = config.BOT_TICKERS
     log.info("signal engine ready: %d tickers, models for %s", len(symbols), sorted(engine.models))

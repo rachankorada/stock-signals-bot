@@ -95,6 +95,8 @@ class Engine:
         self.news_score = None   # optional callable(symbol) -> news score in [-1, 1]; moves confidence
         self.news_own = None     # optional callable(symbol) -> the ticker's own news only; what its reasons show
         self.daily_bars = None   # optional callable(symbols) -> daily bars up to yesterday; turns on swing signals
+        self.strategies = None   # optional set of strategies allowed to post (None = all); the paper bot narrows it
+        self.max_cost_r = None   # optional: setups whose trading cost exceeds this share of the risk are not posted
         self.bars: dict[str, pd.DataFrame] = {}
         self.models: dict[int, tuple] = {}
         self.last_scan: str | None = None
@@ -218,11 +220,15 @@ class Engine:
         p_min = meta.get("p_min")
         enabled = np.array([meta["strategies"].get(s, {}).get("enabled", False) for s in ds["strategy"]])
         postable = conf >= config.MIN_POST_CONFIDENCE  # site rule: nothing below this is posted
+        if self.strategies is not None:
+            postable &= np.isin(ds["strategy"].to_numpy(), list(self.strategies))
+        if self.max_cost_r is not None:
+            postable &= np.asarray(cost_r) <= self.max_cost_r
         validated = postable & enabled & bool(meta.get("validated")) & (conf >= (p_min or 1.0))
         if validated.any():
             pick = int(np.argmax(np.where(validated, conf, -1)))
         elif config.ALLOW_UNVALIDATED and postable.any():
-            pick = int(np.argmax(conf))  # test mode: posted, but labelled unvalidated
+            pick = int(np.argmax(np.where(postable, conf, -1)))  # test mode: posted, but labelled unvalidated
         else:
             return None
 

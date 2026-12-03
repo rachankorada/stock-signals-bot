@@ -92,7 +92,11 @@ PEERS = {
     "KO": {"O": 0.45, "MO": 0.45, "NEE": 0.37}, "MO": {"KO": 0.45, "O": 0.36},
     "NEE": {"O": 0.43, "KO": 0.37}, "O": {"KO": 0.45, "NEE": 0.43, "MO": 0.36},
 }
-PEER_WEIGHT = 1 / 3     # from 2026-12-02 (user): a peer's major news steers at a third x correlation (to be tuned)
+PEER_WEIGHT = 1 / 3     # from 2026-12-02 (user): a peer's major news steers at a third x correlation (the site)
+# The paper bot: off from 2026-12-04 (user). Live, trades steered by a peer's news went 3 for 13 (-0.67R a
+# trade), and the research found a peer's news no better than a coin flip at calling its direction. The
+# ticker's own news still steers the bot's confidence and size; peer news is still flagged ("x", log, report).
+BOT_PEER_WEIGHT = 0.0
 PEER_AT = 0.35          # correlation from which two tickers are peers
 PEER_DAYS = 500         # sessions of daily bars the live correlation uses
 PEER_MAX = 3            # peers kept per ticker
@@ -525,14 +529,14 @@ def own_value(table: pd.DataFrame, sym: str) -> float:
 
 
 def steer_value(table: pd.DataFrame, sym: str) -> float:
-    """Own news plus a peer's major news (PEER_WEIGHT x correlation). The engine multiplies it by a
-    setup's direction."""
+    """The paper bot's news push: own news plus a peer's major news (BOT_PEER_WEIGHT x correlation, off
+    since 2026-12-04). The engine multiplies it by a setup's direction."""
     if table is None or not len(table) or sym not in table.index:
         return 0.0
     v = own_value(table, sym)
     peer, _ = peer_of(table, sym)
-    if PEER_WEIGHT and peer:
-        v += PEER_WEIGHT * peers_of(sym).get(peer, 0.0) * acting(float(table.at[peer, "score"]))
+    if BOT_PEER_WEIGHT and peer:
+        v += BOT_PEER_WEIGHT * peers_of(sym).get(peer, 0.0) * acting(float(table.at[peer, "score"]))
     return float(np.clip(v, -1.0, 1.0))
 
 

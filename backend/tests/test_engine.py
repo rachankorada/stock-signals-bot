@@ -178,3 +178,25 @@ def test_lifecycle_expiry_books_the_open_result(engine):
     late = pd.Timestamp("2025-03-03 12:30", tz=ET)
     out = engine.advance(_signal(expires_at="2025-03-03T17:00:00+00:00"), bars, late)  # 12:00 ET
     assert out["status"] == "expired" and out["result_r"] == 0.45
+
+
+def test_bot_can_limit_strategies_and_costs(engine, monkeypatch):
+    """The paper bot posts only the strategies it allows, and only where costs are a small share of the risk."""
+    from backend import config
+    from backend.features.build import FEATURES
+    monkeypatch.setattr(config, "ALLOW_UNVALIDATED", True)
+
+    class Model:
+        def predict(self, ds):
+            return np.where(ds["strategy"] == "vwap_trend_pullback", 0.60, 0.50)
+
+    last = pd.Series({**{f: 0.0 for f in FEATURES}, "rsi14": 50.0, "close": 100.0, "atr": 1.0})
+    setups = pd.DataFrame({"strategy": ["vwap_trend_pullback", "momentum_breakout"], "direction": [1, 1],
+                           "stop_ref": [99.0, 99.0]})
+    meta = {"p_min": 0.5, "strategies": {}, "validated": False, "history": {}}
+    now = pd.Timestamp("2025-03-03 10:00", tz=ET)
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(), meta)["strategy"] == "vwap_trend_pullback"
+    engine.strategies = {"momentum_breakout"}
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(), meta)["strategy"] == "momentum_breakout"
+    engine.max_cost_r = 0.001   # costs here are about 0.011R
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(), meta) is None
