@@ -70,20 +70,26 @@ export interface User {
 
 export const STATUS_LABEL: Record<Signal["status"], string> = {
   active: "Active",
-  tp1_hit: "Target 1 hit",
+  tp1_hit: "Target hit",
   tp2_hit: "Target 2 hit",
   tp1_closed: "Closed after target 1",
-  stopped: "Stopped out",
-  expired: "Expired",
+  stopped: "Stop hit",
+  expired: "End of day",
 };
 
-export const isOpen = (s: Signal) => s.status === "active" || s.status === "tp1_hit";
+/** A signal runs until its stop, its target or the end of the day. */
+export const isOpen = (s: Signal) => s.status === "active";
+/** When a signal ends it is shown as the opposite signal: the exit. */
+export const exitSide = (s: Signal) => (s.direction > 0 ? "SELL" : "BUY");
 
 const NY = "America/New_York";
 export const timeET = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-US", { timeZone: NY, hour: "numeric", minute: "2-digit" });
 export const dateET = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { timeZone: NY, month: "short", day: "numeric" });
+const dayET = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: NY });
+/** Ended today (New York time): its exit stays up with the live signals until the market closes. */
+export const endedToday = (s: Signal) => !isOpen(s) && !!s.closed_at && dayET(new Date(s.closed_at)) === dayET(new Date());
 export const price = (n: number) => n.toFixed(2);
 export const pct = (n: number) => (n * 100).toFixed(0) + "%";
 export const signedR = (n: number) => (n >= 0 ? "+" : "") + n.toFixed(2) + "R";

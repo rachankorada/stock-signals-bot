@@ -46,7 +46,7 @@ DEFAULT_SETTINGS = {
     "push": True,
     "sound": True,
 }
-OPEN_STATUSES = ("active", "tp1_hit")
+OPEN_STATUSES = ("active",)   # a signal ends at its target since 2026-12-03 (no runner)
 JSON_FIELDS = ("agreeing", "reasons", "history")
 
 
@@ -55,6 +55,9 @@ def connect(path=None):
     _conn = sqlite3.connect(str(path or config.DB_PATH), check_same_thread=False)
     _conn.row_factory = sqlite3.Row
     _conn.executescript(SCHEMA)
+    # Signals still following a runner from before 2026-12-03 end at their target, as new ones do
+    _conn.execute("UPDATE signals SET closed_at = checked_until WHERE status = 'tp1_hit' AND closed_at IS NULL")
+    _conn.commit()
     return _conn
 
 
@@ -113,7 +116,7 @@ def get_signal(sid: int):
 
 
 def open_signals(symbol=None):
-    sql = "SELECT * FROM signals WHERE status IN ('active', 'tp1_hit')"
+    sql = "SELECT * FROM signals WHERE status = 'active'"
     params = ()
     if symbol:
         sql, params = sql + " AND symbol = ?", (symbol,)

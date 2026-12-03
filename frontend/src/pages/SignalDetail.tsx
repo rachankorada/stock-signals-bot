@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type Signal } from "../api";
+import { api, endedToday, exitSide, type Signal } from "../api";
 import Chart from "../components/Chart";
 import SignalCard from "../components/SignalCard";
 import { useApp } from "../live";
@@ -18,15 +18,16 @@ export default function SignalDetail() {
   if (error) return <p className="error">{error}</p>;
   if (!signal) return <p className="muted">Loading signal…</p>;
 
+  const exit = endedToday(signal);
   return (
     <>
       <div className="title-row">
         <h1>
-          {signal.side} {signal.symbol}
+          {exit ? `${exitSide(signal)} ${signal.symbol} · exit` : `${signal.side} ${signal.symbol}`}
         </h1>
         <Link to={`/ticker/${signal.symbol}`} className="button ghost">All {signal.symbol} signals</Link>
       </div>
-      <SignalCard signal={signal} full />
+      <SignalCard signal={signal} full asExit={exit} />
       <Chart symbol={signal.symbol} tf={signal.timeframe} focus={signal} />
     </>
   );

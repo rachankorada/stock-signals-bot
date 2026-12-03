@@ -343,6 +343,13 @@ a.card.signal:hover {
   border-color: var(--warn);
 }
 
+/* an ended signal shown as its exit (the opposite signal) */
+.chip.exit {
+  color: var(--text);
+  border-color: var(--text);
+  font-weight: 700;
+}
+
 .status {
   margin-left: auto;
   font-size: 13px;

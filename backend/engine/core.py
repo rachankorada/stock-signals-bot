@@ -204,8 +204,9 @@ class Engine:
 
         strategy = ds["strategy"].iloc[pick]
         agreeing = [LABELS[s] for s, dd in zip(ds["strategy"], d) if dd == direction and s != strategy]
-        flatten = now.normalize() + pd.Timedelta(minutes=SESSION_OPEN_MIN + SESSION_LEN - config.FLATTEN_BEFORE_CLOSE_MIN)
-        expires = min(now + pd.Timedelta(minutes=tf * config.MAX_HOLD_BARS[tf]), flatten)
+        # A signal runs until its stop, its target or the end of the day (user, 2026-12-03); the
+        # backtest's MAX_HOLD_BARS time limit no longer cuts it short
+        expires = now.normalize() + pd.Timedelta(minutes=SESSION_OPEN_MIN + SESSION_LEN - config.FLATTEN_BEFORE_CLOSE_MIN)
         r = float(risk[pick])
         return {
             "symbol": sym, "timeframe": tf, "direction": direction, "strategy": strategy,
@@ -238,36 +239,25 @@ class Engine:
         return events
 
     def advance(self, sig: dict, bars: pd.DataFrame, now: pd.Timestamp) -> dict:
-        """Walk an open signal through new bars. Returns the fields that changed."""
-        d, status, out = sig["direction"], sig["status"], {}
+        """Walk an open signal through new bars. Returns the fields that changed. A signal ends at its
+        stop, its target (target 1; from 2026-12-03 there is no runner to target 2) or the end of the day,
+        and the app then shows it as the opposite signal: the exit."""
+        d = sig["direction"]
         entry, risk = sig["entry"], sig["risk"]
         for ts, bar in bars.iterrows():
             closed_at = iso(ts + pd.Timedelta(minutes=1))
             hit = (lambda level: bar["high"] >= level) if d > 0 else (lambda level: bar["low"] <= level)
             lost = (lambda level: bar["low"] <= level) if d > 0 else (lambda level: bar["high"] >= level)
-            if status == "active":
-                if lost(sig["stop"]):  # stop first when both are touched in one bar
-                    return {"status": "stopped", "closed_at": closed_at, "exit_price": sig["stop"],
-                            "result_r": round(-1 - sig["cost_r"], 3)}
-                if hit(sig["tp1"]):
-                    status = "tp1_hit"
-                    out = {"status": status, "exit_price": sig["tp1"],
-                           "result_r": round(config.TP1_R - sig["cost_r"], 3)}
-                    if hit(sig["tp2"]):
-                        return {**out, "status": "tp2_hit", "closed_at": closed_at}
-                    continue
-            if status == "tp1_hit":
-                # The result is booked at the first target; this only tracks the runner
-                if hit(sig["tp2"]):
-                    return {**out, "status": "tp2_hit", "closed_at": closed_at}
-                if lost(entry):
-                    return {**out, "status": "tp1_closed", "closed_at": closed_at}
+            if lost(sig["stop"]):  # stop first when both are touched in one bar
+                return {"status": "stopped", "closed_at": closed_at, "exit_price": sig["stop"],
+                        "result_r": round(-1 - sig["cost_r"], 3)}
+            if hit(sig["tp1"]):
+                return {"status": "tp1_hit", "closed_at": closed_at, "exit_price": sig["tp1"],
+                        "result_r": round(config.TP1_R - sig["cost_r"], 3)}
         if now >= pd.Timestamp(sig["expires_at"]).tz_convert(now.tz):
-            if status == "tp1_hit":
-                return {**out, "status": "tp1_closed", "closed_at": iso(now)}
             df = self.bars[sig["symbol"]]
             past = df[df.index < now]
             last_px = float(past["close"].iloc[-1]) if len(past) else entry
             return {"status": "expired", "closed_at": iso(now), "exit_price": last_px,
                     "result_r": round(d * (last_px - entry) / risk - sig["cost_r"], 3)}
-        return out
+        return {}

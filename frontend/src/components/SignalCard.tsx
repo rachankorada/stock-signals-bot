@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { dateET, isOpen, pct, price, signedR, STATUS_LABEL, timeET, type Signal } from "../api";
+import { dateET, exitSide, isOpen, pct, price, signedR, STATUS_LABEL, timeET, type Signal } from "../api";
 
 function statusClass(s: Signal) {
   if (s.status === "stopped") return "bad";
@@ -17,14 +17,17 @@ export function Level({ label, value, tone }: { label: string; value: string; to
   );
 }
 
-/** One signal with its trade levels. `full` adds the reasons and track record. */
-export default function SignalCard({ signal: s, full = false }: { signal: Signal; full?: boolean }) {
-  const buy = s.direction > 0;
+/** One signal with its trade levels. `full` adds the reasons and track record. With `asExit`, an ended
+ *  signal is shown as the opposite signal (SELL to close a buy, BUY to cover a short): time to exit. */
+export default function SignalCard({ signal: s, full = false, asExit = false }: { signal: Signal; full?: boolean; asExit?: boolean }) {
+  const exit = asExit && !isOpen(s);
+  const buy = exit ? s.direction < 0 : s.direction > 0;
   const body = (
     <>
       <div className="card-head">
-        <span className={`side ${buy ? "buy" : "sell"}`}>{s.side}</span>
+        <span className={`side ${buy ? "buy" : "sell"}`}>{exit ? exitSide(s) : s.side}</span>
         <span className="ticker">{s.symbol}</span>
+        {exit && <span className="chip exit">Exit</span>}
         <span className="chip">{s.timeframe}m</span>
         {!s.validated && <span className="chip warn" title="This setup has not passed backtest validation">Unvalidated</span>}
         <span className={`status ${statusClass(s)}`}>
@@ -33,17 +36,18 @@ export default function SignalCard({ signal: s, full = false }: { signal: Signal
         </span>
       </div>
       <div className="levels">
+        {exit && <Level label="Exit at" value={s.exit_price != null ? price(s.exit_price) : "—"} />}
         <Level label="Entry" value={price(s.entry)} />
         <Level label="Stop loss" value={price(s.stop)} tone="neg" />
-        <Level label="Target 1" value={price(s.tp1)} tone="pos" />
-        <Level label="Target 2" value={price(s.tp2)} tone="pos" />
-        <Level label="Confidence" value={pct(s.confidence)} />
+        <Level label="Target" value={price(s.tp1)} tone="pos" />
+        {!exit && <Level label="Confidence" value={pct(s.confidence)} />}
       </div>
       <div className="card-foot">
-        <span>{s.strategy_label}</span>
+        <span>{exit ? `Closes the ${s.side} from ${timeET(s.created_at)} ET` : s.strategy_label}</span>
         <span>
-          {dateET(s.created_at)}, {timeET(s.created_at)} ET
-          {isOpen(s) && ` · expires ${timeET(s.expires_at)}`}
+          {exit && s.closed_at
+            ? `Exit ${timeET(s.closed_at)} ET`
+            : `${dateET(s.created_at)}, ${timeET(s.created_at)} ET${isOpen(s) ? ` · until ${timeET(s.expires_at)} unless the stop or target is hit` : ""}`}
         </span>
       </div>
     </>
@@ -72,9 +76,7 @@ export default function SignalCard({ signal: s, full = false }: { signal: Signal
         </div>
         <div>
           <dt>Risk : reward</dt>
-          <dd>
-            1 : {(Math.abs(s.tp1 - s.entry) / risk).toFixed(1)} and 1 : {(Math.abs(s.tp2 - s.entry) / risk).toFixed(1)}
-          </dd>
+          <dd>1 : {(Math.abs(s.tp1 - s.entry) / risk).toFixed(2)}</dd>
         </div>
         <div>
           <dt>Estimated trading cost</dt>
@@ -84,7 +86,7 @@ export default function SignalCard({ signal: s, full = false }: { signal: Signal
           <div>
             <dt>This setup in backtests</dt>
             <dd>
-              {pct(s.history.win_rate ?? 0)} hit target 1 over {s.history.trades.toLocaleString()} trades
+              {pct(s.history.win_rate ?? 0)} hit the target over {s.history.trades.toLocaleString()} trades
             </dd>
           </div>
         ) : null}
@@ -105,8 +107,8 @@ export default function SignalCard({ signal: s, full = false }: { signal: Signal
         ))}
       </ul>
       <p className="hint">
-        Confidence is the model's estimate that target 1 is reached before the stop loss. The stop moves to the entry
-        price once target 1 is hit.
+        Confidence is the model's estimate that the target is reached before the stop loss. The signal runs until the
+        stop or the target is hit, or the end of the day; then it turns into the opposite signal to tell you to exit.
       </p>
     </div>
   );

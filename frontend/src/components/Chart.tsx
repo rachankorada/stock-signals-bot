@@ -63,8 +63,7 @@ export default function Chart({ symbol, tf, focus }: { symbol: string; tf: numbe
             series.createPriceLine({ price: p, title, color, lineStyle: LineStyle.Dashed, lineWidth: 1 });
           line(shown.entry, "Entry", "#8b97a8");
           line(shown.stop, "Stop", DOWN);
-          line(shown.tp1, "TP1", UP);
-          line(shown.tp2, "TP2", UP);
+          line(shown.tp1, "Target", UP);
         }
         chart.timeScale().fitContent();
         setState("ready");

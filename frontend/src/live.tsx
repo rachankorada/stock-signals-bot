@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { api, getToken, pct, price, setToken, STATUS_LABEL, type Signal, type User } from "./api";
+import { api, exitSide, getToken, pct, price, setToken, STATUS_LABEL, type Signal, type User } from "./api";
 
 interface Toast {
   key: number;
@@ -115,24 +115,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ user, loading, refreshUser, signOut, version, connected }}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <Link
-            key={t.key}
-            to={`/signal/${t.signal.id}`}
-            className={`toast ${t.signal.direction > 0 ? "buy" : "sell"}`}
-            onClick={() => setToasts((list) => list.filter((x) => x.key !== t.key))}
-          >
-            <strong>
-              {t.signal.side} {t.signal.symbol}
-              {t.isNew ? ` @ ${price(t.signal.entry)}` : `: ${STATUS_LABEL[t.signal.status]}`}
-            </strong>
-            <span>
-              {t.isNew
-                ? `SL ${price(t.signal.stop)} · TP ${price(t.signal.tp1)} · ${pct(t.signal.confidence)} · ${t.signal.timeframe}m`
-                : `${t.signal.timeframe}m signal from ${price(t.signal.entry)}`}
-            </span>
-          </Link>
-        ))}
+        {toasts.map((t) => {
+          const s = t.signal;
+          // An ended signal arrives as the opposite signal: the exit
+          const buy = t.isNew ? s.direction > 0 : s.direction < 0;
+          return (
+            <Link
+              key={t.key}
+              to={`/signal/${s.id}`}
+              className={`toast ${buy ? "buy" : "sell"}`}
+              onClick={() => setToasts((list) => list.filter((x) => x.key !== t.key))}
+            >
+              <strong>
+                {t.isNew
+                  ? `${s.side} ${s.symbol} @ ${price(s.entry)}`
+                  : `${exitSide(s)} ${s.symbol}${s.exit_price != null ? ` @ ${price(s.exit_price)}` : ""} · exit`}
+              </strong>
+              <span>
+                {t.isNew
+                  ? `SL ${price(s.stop)} · TP ${price(s.tp1)} · ${pct(s.confidence)} · ${s.timeframe}m`
+                  : `${STATUS_LABEL[s.status]} · closes the ${s.side} from ${price(s.entry)}`}
+              </span>
+            </Link>
+          );
+        })}
       </div>
     </Ctx.Provider>
   );

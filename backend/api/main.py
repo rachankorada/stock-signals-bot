@@ -363,9 +363,9 @@ def with_label(sig: dict) -> dict:
 def list_signals(status: str = "all", symbol: str = "", limit: int = 100, user=Depends(current_user)):
     where, params = "", ()
     if status == "open":
-        where += " AND status IN ('active', 'tp1_hit')"
+        where += " AND status = 'active'"
     elif status == "closed":
-        where += " AND status NOT IN ('active', 'tp1_hit')"
+        where += " AND status != 'active'"
     if symbol:
         where, params = where + " AND symbol = ?", (symbol.upper(),)
     return [with_label(s) for s in visible_signals(user, where, params, min(limit, 500))]

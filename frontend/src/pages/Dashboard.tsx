@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, isOpen, signedR, timeET, type Signal } from "../api";
+import { api, endedToday, isOpen, signedR, timeET, type Signal } from "../api";
 import SignalCard from "../components/SignalCard";
 import { useApp } from "../live";
 
@@ -70,9 +70,12 @@ export default function Dashboard() {
   if (!signals || !market) return <p className="muted">Loading signals…</p>;
 
   const open = signals.filter(isOpen);
-  const today = new Date().toDateString();
-  const closed = signals.filter((s) => !isOpen(s));
-  const closedToday = closed.filter((s) => new Date(s.created_at).toDateString() === today);
+  // Signals that ended today stay up as their exit (the opposite signal) until the market closes
+  const exits = market.is_open
+    ? signals.filter(endedToday).sort((a, b) => (b.closed_at ?? "").localeCompare(a.closed_at ?? ""))
+    : [];
+  const closed = signals.filter((s) => !isOpen(s) && !exits.includes(s));
+  const closedToday = signals.filter(endedToday);
   const todayR = closedToday.reduce((sum, s) => sum + (s.result_r ?? 0), 0);
 
   return (
@@ -86,8 +89,11 @@ export default function Dashboard() {
         </div>
       )}
       <section>
-        <h2>Open signals {open.length > 0 && <span className="count">{open.length}</span>}</h2>
-        {open.length === 0 ? (
+        <h2>
+          Live signals {open.length > 0 && <span className="count">{open.length} open</span>}
+          {exits.length > 0 && <span className="count">{exits.length} {exits.length === 1 ? "exit" : "exits"}</span>}
+        </h2>
+        {open.length === 0 && exits.length === 0 ? (
           <p className="muted">
             {watchCount === 0
               ? "Nothing yet."
@@ -96,7 +102,10 @@ export default function Dashboard() {
               : "No open signals. The market is closed."}
           </p>
         ) : (
-          <div className="grid">{open.map((s) => <SignalCard key={s.id} signal={s} />)}</div>
+          <div className="grid">
+            {exits.map((s) => <SignalCard key={s.id} signal={s} asExit />)}
+            {open.map((s) => <SignalCard key={s.id} signal={s} />)}
+          </div>
         )}
       </section>
       <section>

@@ -55,12 +55,15 @@ def format_signal(event: dict) -> dict:
     tag = f"{s['side']} {s['symbol']}"
     if event["type"] == "signal":
         title = f"{tag} @ {s['entry']:.2f} · {s['confidence'] * 100:.0f}%"
-        body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} / {s['tp2']:.2f} · {s['timeframe']}m"
+        body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} · {s['timeframe']}m"
     else:
-        label = {"tp1_hit": "Target 1 hit", "tp2_hit": "Target 2 hit", "stopped": "Stopped out",
-                 "expired": "Expired", "tp1_closed": "Closed after target 1"}.get(s["status"], s["status"])
-        title = f"{tag}: {label}"
-        body = f"{s['timeframe']}m signal from {s['entry']:.2f}"
+        # The end of a signal is sent as the opposite signal: time to exit
+        label = {"tp1_hit": "target hit", "tp2_hit": "target 2 hit", "stopped": "stop hit",
+                 "expired": "end of day", "tp1_closed": "closed after target 1"}.get(s["status"], s["status"])
+        exit_side = "SELL" if s["direction"] > 0 else "BUY"
+        at = f" @ {s['exit_price']:.2f}" if s.get("exit_price") is not None else ""
+        title = f"{exit_side} {s['symbol']}{at} · exit, {label}"
+        body = f"Closes the {s['side']} from {s['entry']:.2f} · {s['timeframe']}m"
         if s.get("result_r") is not None:
             body += f" · {s['result_r']:+.2f}R"
     return {"title": title, "body": body, "tag": f"signal-{s['id']}", "url": f"/signal/{s['id']}"}

@@ -149,19 +149,27 @@ def engine(tmp_path):
     return eng
 
 
-def test_lifecycle_stop_target_and_runner(engine):
+def test_lifecycle_stop_and_target(engine):
     now = pd.Timestamp("2025-03-03 10:05", tz=ET)
     stopped = engine.advance(_signal(), _bars([[100, 100.2, 98.9, 99, 1]]), now)
     assert stopped["status"] == "stopped" and stopped["result_r"] == -1.05
 
+    # The signal ends at its target (no runner to target 2 since 2026-12-03): the app shows the exit
     hit = engine.advance(_signal(), _bars([[100, 101.6, 99.9, 101.4, 1]]), now)
-    assert hit["status"] == "tp1_hit" and hit["result_r"] == 1.45 and "closed_at" not in hit
+    assert hit["status"] == "tp1_hit" and hit["result_r"] == 1.45 and hit["exit_price"] == 101.5 and "closed_at" in hit
 
-    runner = engine.advance(_signal(status="tp1_hit"), _bars([[101, 102.6, 100.9, 102.4, 1]]), now)
-    assert runner["status"] == "tp2_hit"
+    both = engine.advance(_signal(), _bars([[100, 101.6, 98.9, 100, 1]]), now)
+    assert both["status"] == "stopped"   # stop first when both are touched in one bar
 
-    back_to_entry = engine.advance(_signal(status="tp1_hit"), _bars([[101, 101.2, 99.9, 100, 1]]), now)
-    assert back_to_entry["status"] == "tp1_closed" and "result_r" not in back_to_entry
+    quiet = engine.advance(_signal(), _bars([[100, 100.4, 99.6, 100.2, 1]]), now)
+    assert quiet == {}
+
+
+def test_exit_is_sent_as_the_opposite_signal(engine):
+    from backend.engine import push
+    sig = _signal(direction=-1, side="SELL", timeframe=15, stop=101.0, tp1=98.5, status="tp1_hit", exit_price=98.5, result_r=1.45)
+    note = push.format_signal({"type": "update", "signal": sig})
+    assert note["title"].startswith("BUY TEST @ 98.50") and "exit" in note["title"]
 
 
 def test_lifecycle_expiry_books_the_open_result(engine):
