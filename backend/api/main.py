@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from backend import config, db
 from backend.data.alpaca_data import ET
 from backend.data.bars import resample
-from backend.engine import paper, push
+from backend.engine import paper, push, swing
 from backend.engine.core import Engine, make_pool
 from backend.engine.live import LiveRunner, fetch_many
 from backend.engine.news_feed import NewsFeed, ticker_scores
@@ -44,6 +44,8 @@ def jwt_secret() -> str:
 
 def wants(settings: dict, sig: dict) -> bool:
     """Does this user's settings allow this signal?"""
+    if sig["timeframe"] == swing.SWING_TF:   # swing trades: on or off (no model confidence to filter by)
+        return bool(settings.get("swing", True))
     if sig["timeframe"] not in settings["timeframes"]:
         return False
     if settings["long_only"] and sig["direction"] < 0:
@@ -114,6 +116,8 @@ async def lifespan(app: FastAPI):
     # with it, worked out from every subscriber's tickers). Only the ticker's own news is named in reasons.
     engine.news_score = lambda sym: site_value(news_feed.current, sym)
     engine.news_own = lambda sym: acting(news_feed.current.get(sym, 0.0))
+    from backend.engine.watchlist_check import daily_bars
+    engine.daily_bars = lambda symbols: daily_bars(symbols, 260)   # swing signals, once a day after the open
     if live:
         threading.Thread(target=refresh_peers, daemon=True).start()
     news_task = asyncio.create_task(news_feed.run()) if os.environ.get("NEWS", "on") != "off" else None
@@ -195,6 +199,7 @@ class Settings(BaseModel):
     long_only: bool = False
     push: bool = True
     sound: bool = True
+    swing: bool = True
 
 
 @app.put("/api/settings")
@@ -355,7 +360,7 @@ def visible_signals(user: dict, where: str = "", params: tuple = (), limit: int 
 
 
 def with_label(sig: dict) -> dict:
-    sig["strategy_label"] = LABELS.get(sig["strategy"], sig["strategy"])
+    sig["strategy_label"] = swing.LABEL if sig["strategy"] == swing.STRATEGY else LABELS.get(sig["strategy"], sig["strategy"])
     return sig
 
 

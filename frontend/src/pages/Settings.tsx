@@ -77,6 +77,10 @@ export default function SettingsPage() {
           ))}
         </fieldset>
         <label className="check">
+          <input type="checkbox" checked={settings.swing} onChange={(e) => save({ ...settings, swing: e.target.checked })} />
+          Swing trades: multi-day BUY signals with a target in about 4 weeks (unvalidated)
+        </label>
+        <label className="check">
           <input type="checkbox" checked={settings.long_only} onChange={(e) => save({ ...settings, long_only: e.target.checked })} />
           BUY signals only (hide short SELL signals)
         </label>

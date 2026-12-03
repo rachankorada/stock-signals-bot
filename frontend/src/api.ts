@@ -60,6 +60,7 @@ export interface UserSettings {
   long_only: boolean;
   push: boolean;
   sound: boolean;
+  swing: boolean;
 }
 
 export interface User {
@@ -79,6 +80,11 @@ export const STATUS_LABEL: Record<Signal["status"], string> = {
 
 /** A signal runs until its stop, its target or the end of the day. */
 export const isOpen = (s: Signal) => s.status === "active";
+/** Swing trades: multi-day BUY signals with an estimated timeline (backend/engine/swing.py). */
+export const SWING_TF = 1440;
+export const SWING_ESTIMATE = "about 4 weeks (3–6)";
+export const isSwing = (s: Signal) => s.timeframe === SWING_TF;
+export const tfLabel = (s: Signal) => (isSwing(s) ? "swing trade" : `${s.timeframe}m`);
 /** When a signal ends it is shown as the opposite signal: the exit. */
 export const exitSide = (s: Signal) => (s.direction > 0 ? "SELL" : "BUY");
 

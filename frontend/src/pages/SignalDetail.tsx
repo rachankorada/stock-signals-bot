@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, endedToday, exitSide, type Signal } from "../api";
+import { api, endedToday, exitSide, isSwing, type Signal } from "../api";
 import Chart from "../components/Chart";
 import SignalCard from "../components/SignalCard";
 import { useApp } from "../live";
@@ -28,7 +28,7 @@ export default function SignalDetail() {
         <Link to={`/ticker/${signal.symbol}`} className="button ghost">All {signal.symbol} signals</Link>
       </div>
       <SignalCard signal={signal} full asExit={exit} />
-      <Chart symbol={signal.symbol} tf={signal.timeframe} focus={signal} />
+      <Chart symbol={signal.symbol} tf={isSwing(signal) ? 15 : signal.timeframe} focus={signal} />
     </>
   );
 }

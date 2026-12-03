@@ -45,6 +45,7 @@ DEFAULT_SETTINGS = {
     "long_only": False,
     "push": True,
     "sound": True,
+    "swing": True,                # swing trades (multi-day, unvalidated)
 }
 OPEN_STATUSES = ("active",)   # a signal ends at its target since 2026-12-03 (no runner)
 JSON_FIELDS = ("agreeing", "reasons", "history")

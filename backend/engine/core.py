@@ -15,6 +15,7 @@ import pandas as pd
 
 from backend import config, db
 from backend.backtest.simulator import make_levels, side_cost
+from backend.engine import swing
 from backend.data.bars import SESSION_LEN, SESSION_OPEN_MIN, resample
 from backend.features.build import FEATURES, compute_features, context_features
 from backend.model.confidence import ConfidenceModel  # noqa: F401  (needed to load saved models)
@@ -93,6 +94,7 @@ class Engine:
         self.pool = pool  # optional process pool; scans run inline without one
         self.news_score = None   # optional callable(symbol) -> news score in [-1, 1]; moves confidence
         self.news_own = None     # optional callable(symbol) -> the ticker's own news only; what its reasons show
+        self.daily_bars = None   # optional callable(symbols) -> daily bars up to yesterday; turns on swing signals
         self.bars: dict[str, pd.DataFrame] = {}
         self.models: dict[int, tuple] = {}
         self.last_scan: str | None = None
@@ -136,6 +138,8 @@ class Engine:
         if 0 < k <= SESSION_LEN:
             due = [tf for tf in config.TIMEFRAMES if k % tf == 0 and tf in self.models]
             events += self.scan(now, due, symbols)
+            if k == swing.SCAN_AT_MIN and self.daily_bars:
+                events += self.swing_scan(now, symbols)
         self.last_scan = iso(now)
         return events
 
@@ -161,6 +165,33 @@ class Engine:
         events = []
         for sym, tf, last, setups in (hit for hits in found for hit in hits):
             sig = self.build_signal(sym, tf, now, last, setups, *self.models[tf])
+            if sig:
+                events.append({"type": "signal", "signal": db.insert_signal(sig)})
+        return events
+
+    def swing_scan(self, now: pd.Timestamp, symbols: list) -> list:
+        """Once a day after the open: swing BUY signals (backend/engine/swing.py) entering at today's open."""
+        have = {s["symbol"] for s in db.open_signals() if s["timeframe"] == swing.SWING_TF}
+        todo = [s for s in symbols if s not in have and s not in config.CONTEXT_TICKERS]
+        if not todo:
+            return []
+        try:
+            daily = self.daily_bars(todo)
+        except Exception:
+            log.exception("swing scan: daily bars unavailable")
+            return []
+        daily["timestamp"] = pd.to_datetime(daily["timestamp"]).dt.tz_convert(now.tz)
+        opened = now.normalize() + pd.Timedelta(minutes=SESSION_OPEN_MIN)
+        events = []
+        for sym, g in daily.groupby("symbol"):
+            today = self.bars.get(sym)
+            if sym not in todo or today is None:
+                continue
+            today = today[(today.index >= opened) & (today.index < now)]
+            if today.empty:
+                continue
+            g = g.set_index("timestamp").sort_index()
+            sig = swing.build(sym, g[g.index < now.normalize()], float(today["open"].iloc[0]), now)
             if sig:
                 events.append({"type": "signal", "signal": db.insert_signal(sig)})
         return events
@@ -196,7 +227,7 @@ class Engine:
             return None
 
         direction = int(d[pick])
-        open_now = db.open_signals(sym)
+        open_now = [s for s in db.open_signals(sym) if s["timeframe"] != swing.SWING_TF]   # swing trades run apart
         if any(s["direction"] != direction for s in open_now):
             return None  # never opposing signals on one ticker
         if sum(s["timeframe"] == tf for s in open_now) >= config.MAX_STACKED_SIGNALS:

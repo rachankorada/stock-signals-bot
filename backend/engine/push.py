@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
 
 from backend import db
+from backend.engine.swing import ESTIMATE, SWING_TF
 
 log = logging.getLogger("push")
 CONTACT = os.environ.get("VAPID_CONTACT", "mailto:admin@example.com")
@@ -53,9 +54,14 @@ def format_signal(event: dict) -> dict:
     """Notification title and body for a signal event."""
     s = event["signal"]
     tag = f"{s['side']} {s['symbol']}"
-    if event["type"] == "signal":
+    is_swing = s["timeframe"] == SWING_TF
+    tf = "swing trade" if is_swing else f"{s['timeframe']}m"
+    if event["type"] == "signal" and is_swing:
+        title = f"SWING {tag} @ {s['entry']:.2f} · target in {ESTIMATE}"
+        body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} · unvalidated"
+    elif event["type"] == "signal":
         title = f"{tag} @ {s['entry']:.2f} · {s['confidence'] * 100:.0f}%"
-        body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} · {s['timeframe']}m"
+        body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} · {tf}"
     else:
         # The end of a signal is sent as the opposite signal: time to exit
         label = {"tp1_hit": "target hit", "tp2_hit": "target 2 hit", "stopped": "stop hit",
@@ -63,7 +69,7 @@ def format_signal(event: dict) -> dict:
         exit_side = "SELL" if s["direction"] > 0 else "BUY"
         at = f" @ {s['exit_price']:.2f}" if s.get("exit_price") is not None else ""
         title = f"{exit_side} {s['symbol']}{at} · exit, {label}"
-        body = f"Closes the {s['side']} from {s['entry']:.2f} · {s['timeframe']}m"
+        body = f"Closes the {s['side']} from {s['entry']:.2f} · {tf}"
         if s.get("result_r") is not None:
             body += f" · {s['result_r']:+.2f}R"
     return {"title": title, "body": body, "tag": f"signal-{s['id']}", "url": f"/signal/{s['id']}"}
