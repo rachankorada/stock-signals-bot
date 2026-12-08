@@ -40,6 +40,8 @@ RISK_FRAC = float(os.environ.get("BOT_RISK_FRAC", "0.01"))
 # buying power and the stocks-in-play orders set aside up to 1x, leaving room for about six or seven
 # trades at once; an order beyond that is rejected and logged.
 MAX_POSITION_FRAC = float(os.environ.get("BOT_MAX_POSITION_FRAC", "0.15"))
+# Size by the strength the app shows (user, 2026-12-08): weak half size, moderate 3/4, strong full
+STRENGTH_SIZE = {"weak": 0.5, "moderate": 0.75, "strong": 1.0}
 FIRST_DAY = "2026-11-20"
 ENTRY_CHASE_R = 0.25      # furthest past the signal price an entry may fill, in stop distances (as in the backtest)
 ENTRY_WAIT_S = 60         # an entry still unfilled after this long is cancelled
@@ -108,7 +110,8 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
                  adj["agreement"], adj["major_headline"])
         return
     base = shares(sig["risk"], sig["entry"], equity, MAX_POSITION_FRAC, one_share_up_to=0.25)
-    qty = int(base * adj["size"]) if base >= 1 else base
+    tier = config.strength(sig["confidence"])
+    qty = int(base * adj["size"] * STRENGTH_SIZE[tier]) if base >= 1 else base
     qty = min(qty, int(MAX_POSITION_FRAC * 2 * equity / sig["entry"])) if base >= 1 else qty   # 2x size: at most twice the cap
     if base >= 1 and qty < 1:
         qty = 1
@@ -139,9 +142,9 @@ def place(trading: TradingClient, sig: dict, equity: float, news: pd.DataFrame =
             order_class=OrderClass.BRACKET, client_order_id=order_id(sig, news_bot.code(adj["agreement"], adj["major"], bool(adj["peer"]))),
             take_profit=TakeProfitRequest(limit_price=round(sig["tp1"], 2)),
             stop_loss=StopLossRequest(stop_price=round(sig["stop"], 2))))
-        log.info("signal %s: %s %d %s (%dm, %.0f%% confidence, %.0f%% with news) entry ~%.2f stop %.2f target %.2f; "
+        log.info("signal %s: %s %d %s (%dm, %s, %.0f%% confidence, %.0f%% with news) entry ~%.2f stop %.2f target %.2f; "
                  "news %s %+.2f, %s the trade, size %.2fx", sig["id"],
-                 "BUY" if d > 0 else "SHORT", qty, sym, sig["timeframe"], sig["confidence"] * 100,
+                 "BUY" if d > 0 else "SHORT", qty, sym, sig["timeframe"], tier, sig["confidence"] * 100,
                  adj["confidence"] * 100, sig["entry"], sig["stop"], sig["tp1"], adj["strength"], adj["score"],
                  "with" if adj["agreement"] > 0 else "against" if adj["agreement"] < 0 else "no bearing on",
                  adj["size"])
