@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { dateET, exitSide, isOpen, isSwing, pct, price, signedR, STATUS_LABEL, SWING_ESTIMATE, timeET, type Signal } from "../api";
+import { confirmLabel, dateET, exitSide, isOpen, isSwing, pct, price, signedR, STATUS_LABEL, STRENGTH_LABEL, SWING_ESTIMATE, timeET, type Signal } from "../api";
 
 function statusClass(s: Signal) {
   if (s.status === "stopped") return "bad";
@@ -36,6 +36,11 @@ export default function SignalCard({ signal: s, full = false, asExit = false }: 
         ) : (
           <span className="chip">{s.timeframe}m</span>
         )}
+        {!swing && !exit && s.confirm?.length > 0 && (
+          <span className="chip" title="The same pattern direction also showed on these timeframes during this signal's bar">
+            Also on {confirmLabel(s.confirm)}
+          </span>
+        )}
         {!s.validated && <span className="chip warn" title="This setup has not passed backtest validation">Unvalidated</span>}
         <span className={`status ${statusClass(s)}`}>
           {STATUS_LABEL[s.status]}
@@ -47,7 +52,7 @@ export default function SignalCard({ signal: s, full = false, asExit = false }: 
         <Level label="Entry" value={price(s.entry)} />
         <Level label="Stop loss" value={price(s.stop)} tone="neg" />
         <Level label="Target" value={price(s.tp1)} tone="pos" />
-        {!exit && (swing ? <Level label="Hit target (backtest)" value={pct(s.confidence)} /> : <Level label="Confidence" value={pct(s.confidence)} />)}
+        {!exit && (swing ? <Level label="Hit target (backtest)" value={pct(s.confidence)} /> : <Level label="Strength" value={STRENGTH_LABEL[s.strength]} tone={`strength-${s.strength}`} />)}
       </div>
       <div className="card-foot">
         <span>
@@ -93,6 +98,16 @@ export default function SignalCard({ signal: s, full = false, asExit = false }: 
           <dt>Estimated trading cost</dt>
           <dd>{s.cost_r.toFixed(2)}R</dd>
         </div>
+        {!swing && (
+          <div>
+            <dt>Also seen on</dt>
+            <dd>
+              {s.confirm?.length
+                ? `${confirmLabel(s.confirm)}: the same ${buy ? "buy" : "sell"} pattern during this bar`
+                : "No other timeframe during this bar"}
+            </dd>
+          </div>
+        )}
         {swing && (
           <div>
             <dt>Estimated timeline</dt>

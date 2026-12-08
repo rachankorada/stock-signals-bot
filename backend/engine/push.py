@@ -60,7 +60,7 @@ def format_signal(event: dict) -> dict:
         title = f"SWING {tag} @ {s['entry']:.2f} · target in {ESTIMATE}"
         body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} · unvalidated"
     elif event["type"] == "signal":
-        title = f"{tag} @ {s['entry']:.2f} · {s['confidence'] * 100:.0f}%"
+        title = f"{tag} @ {s['entry']:.2f} · {s.get('strength', 'weak').capitalize()}"
         body = f"SL {s['stop']:.2f} · TP {s['tp1']:.2f} · {tf}"
     else:
         # The end of a signal is sent as the opposite signal: time to exit

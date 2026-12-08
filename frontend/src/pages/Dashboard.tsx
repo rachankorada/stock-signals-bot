@@ -32,7 +32,7 @@ function MarketBanner({ market }: { market: Market }) {
       <span className="muted">
         {live.length ? `Validated timeframes: ${live.join(", ")}` : "No timeframe has passed validation yet"}
         {market.allow_unvalidated && " · unvalidated signals are on"}
-        {` · only ${Math.round(market.min_post_confidence * 100)}%+ confidence is posted`}
+        {" · every signal is labelled Strong, Moderate or Weak"}
       </span>
     </div>
   );

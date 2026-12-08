@@ -126,8 +126,11 @@ def run(until: str = None):
     picked = os.environ.get("BOT_STRATEGIES", "momentum_breakout")
     engine.strategies = None if picked == "all" else {s.strip() for s in picked.split(",") if s.strip()}
     engine.max_cost_r = float(os.environ.get("BOT_MAX_COST_R", "0.05")) or None
-    log.info("signal follower: %s, trading cost at most %s R",
-             "every setup" if engine.strategies is None else ", ".join(sorted(engine.strategies)), engine.max_cost_r)
+    # The site posts down to 20%; the bot never trades below 30% (user, 2026-12-08)
+    engine.min_confidence = float(os.environ.get("BOT_MIN_CONFIDENCE", "0.30"))
+    log.info("signal follower: %s, trading cost at most %s R, confidence at least %.0f%%",
+             "every setup" if engine.strategies is None else ", ".join(sorted(engine.strategies)), engine.max_cost_r,
+             engine.min_confidence * 100)
     live = LiveRunner(engine, None)
     symbols = config.BOT_TICKERS
     log.info("signal engine ready: %d tickers, models for %s", len(symbols), sorted(engine.models))

@@ -67,10 +67,10 @@ def test_signals_only_for_own_watchlist_and_settings(client):
 def test_signals_below_site_minimum_are_never_shown(client):
     auth = sign_up(client, "nvda@example.test")
     watch("nvda@example.test", "NVDA")
-    db.insert_signal({**SIGNAL, "confidence": 0.44})
+    db.insert_signal({**SIGNAL, "confidence": 0.19})
     assert client.get("/api/signals", headers=auth).json() == []
-    db.insert_signal({**SIGNAL, "confidence": 0.45})
-    assert [s["confidence"] for s in client.get("/api/signals", headers=auth).json()] == [0.45]
+    db.insert_signal({**SIGNAL, "confidence": 0.20})
+    assert [s["confidence"] for s in client.get("/api/signals", headers=auth).json()] == [0.20]
 
 
 def test_live_socket_delivers_only_to_watchers(client):

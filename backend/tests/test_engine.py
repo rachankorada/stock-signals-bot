@@ -200,3 +200,52 @@ def test_bot_can_limit_strategies_and_costs(engine, monkeypatch):
     assert engine.build_signal("TEST", 15, now, last, setups, Model(), meta)["strategy"] == "momentum_breakout"
     engine.max_cost_r = 0.001   # costs here are about 0.011R
     assert engine.build_signal("TEST", 15, now, last, setups, Model(), meta) is None
+
+
+def test_site_and_bot_confidence_floors(engine, monkeypatch):
+    """The site posts down to 20%; the paper bot sets its own floor of 30% (user, 2026-12-08)."""
+    from backend import config
+    from backend.features.build import FEATURES
+    monkeypatch.setattr(config, "ALLOW_UNVALIDATED", True)
+    monkeypatch.setattr(config, "MIN_POST_CONFIDENCE", 0.20)
+
+    class Model:
+        def __init__(self, p):
+            self.p = p
+
+        def predict(self, ds):
+            return np.full(len(ds), self.p)
+
+    last = pd.Series({**{f: 0.0 for f in FEATURES}, "rsi14": 50.0, "close": 100.0, "atr": 1.0})
+    setups = pd.DataFrame({"strategy": ["momentum_breakout"], "direction": [1], "stop_ref": [99.0]})
+    meta = {"p_min": 0.5, "strategies": {}, "validated": False, "history": {}}
+    now = pd.Timestamp("2025-03-03 10:00", tz=ET)
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(0.25), meta) is not None   # weak: posted
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(0.19), meta) is None
+    engine.min_confidence = 0.30
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(0.25), meta) is None       # bot skips it
+    assert engine.build_signal("TEST", 15, now, last, setups, Model(0.30), meta) is not None
+
+
+def test_strength_labels():
+    from backend.config import strength
+    assert [strength(c) for c in (0.20, 0.394, 0.40, 0.544, 0.546, 0.8)] == \
+        ["weak", "weak", "moderate", "moderate", "strong", "strong"]
+
+
+def test_signal_lists_other_timeframes_with_the_same_pattern(engine, monkeypatch):
+    """A 15m signal shows the 5m setup in the same direction found during its bar, not an older one."""
+    import backend.engine.core as core
+    now = pd.Timestamp("2025-03-03 10:00", tz=ET)
+    engine.seen = {"TEST": [(now - pd.Timedelta(minutes=5), 5, 1), (now - pd.Timedelta(minutes=20), 3, 1),
+                            (now - pd.Timedelta(minutes=2), 1, -1)]}
+    setups = pd.DataFrame({"strategy": ["momentum_breakout"], "direction": [1], "stop_ref": [99.0]})
+    monkeypatch.setattr(engine, "history", lambda sym, now: pd.DataFrame({"close": [1.0]}))
+    monkeypatch.setattr(core.config, "CONTEXT_TICKERS", [])
+    monkeypatch.setattr(core, "find_task", lambda sym, tfs, hist, ctx, now: [(sym, 15, pd.Series(dtype=float), setups)])
+    engine.models = {15: (None, {})}
+    sig = {"symbol": "TEST", "timeframe": 15, "direction": 1}
+    monkeypatch.setattr(engine, "build_signal", lambda *a: dict(sig))
+    monkeypatch.setattr(core.db, "insert_signal", lambda s: s)
+    events = engine.scan(now, [15], ["TEST"])
+    assert events[0]["signal"]["confirm"] == [5]

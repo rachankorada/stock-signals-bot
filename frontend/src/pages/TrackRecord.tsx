@@ -121,7 +121,7 @@ function ModelCard({ m }: { m: Model }) {
         <span className={`status ${m.validated ? "good" : "bad"}`}>{m.validated ? "Validated" : "Not validated"}</span>
       </div>
       <p className="muted">
-        Backtest of posted signals ({pct(m.p_min)} confidence and above), {b.start} to {b.end}, 25 tickers, after
+        Backtest of the signals this model would have posted, {b.start} to {b.end}, 25 tickers, after
         costs. Every signal was scored by a model trained only on earlier data.
       </p>
       {seen.trades ? (
@@ -132,7 +132,7 @@ function ModelCard({ m }: { m: Model }) {
           <Tile label="Average result" value={signedR(seen.expectancy_r ?? 0)} tone={(seen.expectancy_r ?? 0) >= 0 ? "pos" : "neg"} />
         </div>
       ) : (
-        <p className="muted">No setup reached {pct(m.p_min)} confidence in the backtest.</p>
+        <p className="muted">No setup was strong enough to post in the backtest.</p>
       )}
       <table>
         <thead>
@@ -241,7 +241,7 @@ export default function TrackRecord() {
           <div className="grid">
             <GroupTable title="By strategy" head="Strategy" rows={stats.by_strategy!} />
             <GroupTable title="By timeframe" head="Minutes" rows={stats.by_timeframe!} />
-            <GroupTable title="By confidence" head="Confidence" rows={stats.by_confidence!} />
+            <GroupTable title="By strength" head="Strength" rows={stats.by_confidence!} />
             <GroupTable title="By side" head="Side" rows={stats.by_side!} />
           </div>
         </>

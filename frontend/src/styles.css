@@ -749,3 +749,8 @@ summary {
 .note.warn {
   color: var(--warn);
 }
+
+/* signal strength instead of a confidence percentage (2026-12-08) */
+.strength-strong { color: var(--up); }
+.strength-moderate { color: var(--text); }
+.strength-weak { color: var(--muted); }

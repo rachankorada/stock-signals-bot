@@ -97,6 +97,8 @@ class Engine:
         self.daily_bars = None   # optional callable(symbols) -> daily bars up to yesterday; turns on swing signals
         self.strategies = None   # optional set of strategies allowed to post (None = all); the paper bot narrows it
         self.max_cost_r = None   # optional: setups whose trading cost exceeds this share of the risk are not posted
+        self.min_confidence = None   # optional own floor (the paper bot: 30%); None = config.MIN_POST_CONFIDENCE
+        self.seen = {}           # symbol -> [(bar close, timeframe, direction)] of recent setups, for "also seen on"
         self.bars: dict[str, pd.DataFrame] = {}
         self.models: dict[int, tuple] = {}
         self.last_scan: str | None = None
@@ -165,9 +167,20 @@ class Engine:
         n = len(work)
         found = self._run(find_task, [w[0] for w in work], [timeframes] * n, [w[1] for w in work], [ctx] * n, [now] * n)
         events = []
-        for sym, tf, last, setups in (hit for hits in found for hit in hits):
+        hits = [hit for hits in found for hit in hits]
+        # Every setup, posted or not, is remembered for 15 minutes: a signal lists the other timeframes
+        # that showed the same pattern direction during its own bar (information only: in the backtest
+        # this did not change how often the target was hit; research/mtf_confirm.py)
+        for sym, tf, last, setups in hits:
+            for d in set(setups["direction"].tolist()):
+                self.seen.setdefault(sym, []).append((now, tf, int(d)))
+        for sym in list(self.seen):
+            self.seen[sym] = [x for x in self.seen[sym] if now - x[0] < pd.Timedelta(minutes=max(config.TIMEFRAMES))]
+        for sym, tf, last, setups in hits:
             sig = self.build_signal(sym, tf, now, last, setups, *self.models[tf])
             if sig:
+                sig["confirm"] = sorted({t for at, t, d in self.seen.get(sym, [])
+                                         if t != tf and d == sig["direction"] and now - at < pd.Timedelta(minutes=tf)})
                 events.append({"type": "signal", "signal": db.insert_signal(sig)})
         return events
 
@@ -219,7 +232,8 @@ class Engine:
         # A setup is validated when its timeframe and strategy passed the go-live gate
         p_min = meta.get("p_min")
         enabled = np.array([meta["strategies"].get(s, {}).get("enabled", False) for s in ds["strategy"]])
-        postable = conf >= config.MIN_POST_CONFIDENCE  # site rule: nothing below this is posted
+        floor = config.MIN_POST_CONFIDENCE if self.min_confidence is None else self.min_confidence
+        postable = conf >= floor  # nothing below the floor is posted (site 20%, paper bot 30%)
         if self.strategies is not None:
             postable &= np.isin(ds["strategy"].to_numpy(), list(self.strategies))
         if self.max_cost_r is not None:

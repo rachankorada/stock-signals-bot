@@ -74,7 +74,18 @@ MAX_WATCHLIST_PER_USER = 25
 
 # Only signals at or above this confidence are posted to the site or sent as alerts.
 # Confidence is rounded to a whole percent before this check (44.6% counts as 45%).
-MIN_POST_CONFIDENCE = float(os.environ.get("MIN_POST_CONFIDENCE", "0.45"))
+# Lowered from 45% to 20% on 2026-12-08 (user): more signals a day, each labelled by strength.
+MIN_POST_CONFIDENCE = float(os.environ.get("MIN_POST_CONFIDENCE", "0.20"))
+
+# The app shows strength, not a confidence percentage (user, 2026-12-08):
+# Weak 20-40%, Moderate 40-55%, Strong 55% and up.
+STRENGTH_MODERATE = 0.40
+STRENGTH_STRONG = 0.55
+
+
+def strength(confidence: float) -> str:
+    c = round(float(confidence), 2)
+    return "strong" if c >= STRENGTH_STRONG else "moderate" if c >= STRENGTH_MODERATE else "weak"
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 PAPER_TRADE = os.environ.get("PAPER_TRADE", "false").lower() == "true"

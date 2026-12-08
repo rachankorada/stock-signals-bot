@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { api, exitSide, getToken, isSwing, pct, price, setToken, STATUS_LABEL, SWING_ESTIMATE, tfLabel, type Signal, type User } from "./api";
+import { api, exitSide, getToken, isSwing, price, setToken, STATUS_LABEL, STRENGTH_LABEL, SWING_ESTIMATE, tfLabel, type Signal, type User } from "./api";
 
 interface Toast {
   key: number;
@@ -135,7 +135,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 {t.isNew
                   ? isSwing(s)
                     ? `SL ${price(s.stop)} · TP ${price(s.tp1)} · target in ${SWING_ESTIMATE} · unvalidated`
-                    : `SL ${price(s.stop)} · TP ${price(s.tp1)} · ${pct(s.confidence)} · ${tfLabel(s)}`
+                    : `SL ${price(s.stop)} · TP ${price(s.tp1)} · ${STRENGTH_LABEL[s.strength]} · ${tfLabel(s)}`
                   : `${STATUS_LABEL[s.status]} · closes the ${s.side} from ${price(s.entry)}`}
               </span>
             </Link>

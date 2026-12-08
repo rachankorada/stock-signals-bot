@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS signals (
     confidence REAL NOT NULL, reasons TEXT NOT NULL, history TEXT NOT NULL,
     validated INTEGER NOT NULL, status TEXT NOT NULL,
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL, checked_until TEXT NOT NULL,
-    closed_at TEXT, exit_price REAL, result_r REAL);
+    closed_at TEXT, exit_price REAL, result_r REAL, confirm TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS idx_signals_symbol ON signals (symbol, created_at);
 CREATE INDEX IF NOT EXISTS idx_signals_status ON signals (status);
 CREATE TABLE IF NOT EXISTS push_subs (
@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS idx_news_symbol ON news_symbols (symbol, news_id);
 """
 
 DEFAULT_SETTINGS = {
-    "min_confidence": 0,          # 0 = the site minimum (config.MIN_POST_CONFIDENCE)
+    "min_confidence": 0,          # 0 = every strength; 40 = moderate and strong; 55 = strong only
     "timeframes": [1, 3, 5, 15],
     "long_only": False,
     "push": True,
@@ -48,7 +48,7 @@ DEFAULT_SETTINGS = {
     "swing": True,                # swing trades (multi-day, unvalidated)
 }
 OPEN_STATUSES = ("active",)   # a signal ends at its target since 2026-12-03 (no runner)
-JSON_FIELDS = ("agreeing", "reasons", "history")
+JSON_FIELDS = ("agreeing", "reasons", "history", "confirm")
 
 
 def connect(path=None):
@@ -56,6 +56,9 @@ def connect(path=None):
     _conn = sqlite3.connect(str(path or config.DB_PATH), check_same_thread=False)
     _conn.row_factory = sqlite3.Row
     _conn.executescript(SCHEMA)
+    cols = {r[1] for r in _conn.execute("PRAGMA table_info(signals)")}
+    if "confirm" not in cols:   # added 2026-12-08: other timeframes that showed the same pattern
+        _conn.execute("ALTER TABLE signals ADD COLUMN confirm TEXT NOT NULL DEFAULT '[]'")
     # Signals still following a runner from before 2026-12-03 end at their target, as new ones do
     _conn.execute("UPDATE signals SET closed_at = checked_until WHERE status = 'tp1_hit' AND closed_at IS NULL")
     _conn.commit()
@@ -100,6 +103,7 @@ def signal_row(row: dict) -> dict:
     for k in JSON_FIELDS:
         row[k] = json.loads(row[k])
     row["side"] = "BUY" if row["direction"] > 0 else "SELL"
+    row["strength"] = config.strength(row["confidence"])
     return row
 
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, enablePush, post, pushEnabledHere, type UserSettings } from "../api";
+import { api, enablePush, floorStrength, post, pushEnabledHere, STRENGTH_FLOOR, STRENGTH_LABEL, type Strength, type UserSettings } from "../api";
 import { useApp } from "../live";
 
 const TIMEFRAMES = [1, 3, 5, 15];
@@ -58,15 +58,19 @@ export default function SettingsPage() {
       <h1>Settings</h1>
       <div className="card form">
         <h2>Which signals you get</h2>
-        <label>
-          Minimum confidence: {Math.max(settings.min_confidence, 45)}%
-          <input
-            type="range" min={45} max={90} step={5} value={Math.max(settings.min_confidence, 45)}
-            onChange={(e) => setSettings({ ...settings, min_confidence: Number(e.target.value) })}
-            onPointerUp={() => save(settings)} onKeyUp={() => save(settings)}
-          />
-          <small>Only signals at 45% confidence or higher are ever posted. Raise this to get fewer, higher-confidence signals.</small>
-        </label>
+        <fieldset>
+          <legend>Signal strength</legend>
+          {(["weak", "moderate", "strong"] as Strength[]).map((k) => (
+            <label key={k} className="check">
+              <input
+                type="radio" name="strength" checked={floorStrength(settings.min_confidence) === k}
+                onChange={() => save({ ...settings, min_confidence: STRENGTH_FLOOR[k] })}
+              />
+              {k === "weak" ? "All signals (Weak and up)" : k === "moderate" ? "Moderate and Strong" : `${STRENGTH_LABEL[k]} only`}
+            </label>
+          ))}
+          <small>Weak signals come more often but hit their target less often. Strong signals are rare.</small>
+        </fieldset>
         <fieldset>
           <legend>Timeframes</legend>
           {TIMEFRAMES.map((tf) => (

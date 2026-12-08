@@ -400,8 +400,7 @@ def stats(user=Depends(current_user)):
         return {"trades": 0}
     df = pd.DataFrame(rows).sort_values("created_at")
     df["strategy"] = df["strategy"].map(lambda s: LABELS.get(s, s))
-    df["bucket"] = pd.cut(df["confidence"] * 100, [0, 40, 50, 60, 70, 80, 100],
-                          labels=["under 40%", "40-50%", "50-60%", "60-70%", "70-80%", "80%+"])
+    df["bucket"] = df["strength"].str.capitalize()
     r = df["result_r"]
     gains, losses = r[r > 0].sum(), -r[r < 0].sum()
     return {

@@ -43,6 +43,10 @@ export interface Signal {
   risk: number;
   cost_r: number;
   confidence: number;
+  /** what the app shows instead of the confidence: weak 20-40%, moderate 40-55%, strong 55%+ */
+  strength: Strength;
+  /** other timeframes that showed the same pattern direction during this signal's bar */
+  confirm: number[];
   reasons: string[];
   history: { trades?: number; win_rate?: number; expectancy_r?: number };
   validated: number;
@@ -98,6 +102,13 @@ const dayET = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: NY });
 export const endedToday = (s: Signal) => !isOpen(s) && !!s.closed_at && dayET(new Date(s.closed_at)) === dayET(new Date());
 export const price = (n: number) => n.toFixed(2);
 export const pct = (n: number) => (n * 100).toFixed(0) + "%";
+
+export type Strength = "weak" | "moderate" | "strong";
+export const STRENGTH_LABEL: Record<Strength, string> = { weak: "Weak", moderate: "Moderate", strong: "Strong" };
+/** The minimum-strength setting is stored as a confidence floor (0, 40 or 55). */
+export const STRENGTH_FLOOR: Record<Strength, number> = { weak: 0, moderate: 40, strong: 55 };
+export const floorStrength = (min: number): Strength => (min >= 55 ? "strong" : min >= 40 ? "moderate" : "weak");
+export const confirmLabel = (tfs: number[] | undefined) => (tfs ?? []).map((t) => `${t}m`).join(" · ");
 export const signedR = (n: number) => (n >= 0 ? "+" : "") + n.toFixed(2) + "R";
 
 // ---- device notifications ----
