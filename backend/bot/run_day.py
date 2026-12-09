@@ -128,8 +128,8 @@ def run(until: str = None):
     engine.max_cost_r = float(os.environ.get("BOT_MAX_COST_R", "0.05")) or None
     # The bot trades at the app's levels (from 20%) and sizes by strength (signal_bot.STRENGTH_SIZE)
     # (user, 2026-12-08). BOT_MIN_CONFIDENCE can set a floor of its own.
-    floor = os.environ.get("BOT_MIN_CONFIDENCE")
-    engine.min_confidence = float(floor) if floor else None
+    conf_floor = os.environ.get("BOT_MIN_CONFIDENCE")
+    engine.min_confidence = float(conf_floor) if conf_floor else None
     log.info("signal follower: %s, trading cost at most %s R, confidence at least %.0f%%",
              "every setup" if engine.strategies is None else ", ".join(sorted(engine.strategies)), engine.max_cost_r,
              (engine.min_confidence if engine.min_confidence is not None else config.MIN_POST_CONFIDENCE) * 100)
