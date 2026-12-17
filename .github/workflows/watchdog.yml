@@ -36,9 +36,13 @@ jobs:
           now=$(TZ=America/New_York date +%s)
           o=$(TZ=America/New_York date -d "$today $open" +%s); c=$(TZ=America/New_York date -d "$today $close" +%s)
           if [ "$now" -lt $(( o + 900 )) ] || [ "$now" -gt $(( c - 900 )) ]; then echo "outside the session"; exit 0; fi
-          # a run whose morning or afternoon job is going
+          # a run whose morning or afternoon job is going. Look at the latest runs' jobs directly: GitHub's
+          # in_progress run filter can miss a live run (it did on 2026-12-17, a false alarm).
+          recent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow trading-day.yml --limit 30 \
+                   --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId')
+          echo "unfinished trading-day runs: ${recent:-none}"
           busy=0
-          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow trading-day.yml --status in_progress --json databaseId --jq '.[].databaseId'); do
+          for id in $recent; do
             n=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs \
                 --jq '[.jobs[] | select((.name == "morning" or .name == "afternoon") and (.status == "in_progress" or .status == "queued"))] | length')
             [ "$n" -gt 0 ] && busy=1
@@ -47,7 +51,8 @@ jobs:
           echo "the bot is NOT trading: starting it"
           # a run still in its wait job during the session is waiting for the wrong day and holds the
           # queue: cancel it so the new run can start at once
-          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow trading-day.yml --status in_progress --json databaseId --jq '.[].databaseId'); do
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow trading-day.yml --limit 30 \
+                      --json databaseId,status --jq '.[] | select(.status == "in_progress") | .databaseId'); do
             echo "cancelling stuck run $id"
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/force-cancel" >/dev/null || true
           done
